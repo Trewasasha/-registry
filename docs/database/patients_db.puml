@@ -1,0 +1,80 @@
+@startuml patients_db
+skinparam classAttributeIconSize 0
+skinparam linetype ortho
+
+title Схема базы данных patients_db\nМикросервис: Patient Service
+
+package "patients_db" {
+
+  class Patient {
+    + Guid Id <<PK>>
+    --
+    + string LastName
+    + string FirstName
+    + string? MiddleName
+    + DateTime BirthDate
+    + string? PolicyNumber
+    + bool IsDeleted
+  }
+
+  class PatientContact {
+    + Guid Id <<PK>>
+    --
+    + Guid PatientId <<FK>>
+    + string ContactType
+    + string ContactValue
+    + bool IsPrimary
+  }
+
+  class PatientConsent {
+    + Guid Id <<PK>>
+    --
+    + Guid PatientId <<FK>>
+    + string ConsentType
+    + DateTime ConsentDate
+    + string? DocumentReference
+  }
+
+  Patient ||--o{ PatientContact : "имеет"
+  Patient ||--o{ PatientConsent : "даёт"
+
+  note right of Patient
+    **Ограничения:**
+    • LastName, FirstName — обязательные
+    • PolicyNumber — уникальный индекс
+    • Уникальный индекс на (LastName, FirstName, BirthDate)
+    • IsDeleted — мягкое удаление
+    
+    **Поиск:**
+    • По ФИО (частичное совпадение)
+    • По номеру полиса ОМС
+    • По дате рождения
+  end note
+
+  note right of PatientContact
+    **ContactType:**
+    • Phone
+    • Email
+    • Address
+    
+    **Ограничения:**
+    • FK на Patient с ON DELETE CASCADE
+  end note
+
+  note right of PatientConsent
+    **ConsentType:**
+    • PersonalDataProcessing
+    • MedicalIntervention
+    
+    **Требование 152-ФЗ:**
+    • Хранение согласий на обработку ПДн
+  end note
+}
+
+note bottom of patients_db
+  **Владелец БД:** patients_user
+  **ORM:** Entity Framework Core
+  **Требования ТЗ:** п. 4.2.2
+end note
+
+@enduml

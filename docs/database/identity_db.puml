@@ -1,0 +1,38 @@
+@startuml identity_db_minimal
+skinparam classAttributeIconSize 0
+skinparam linetype ortho
+
+title Схема базы данных identity_db (минимальная версия по ТЗ)
+
+package "identity_db" {
+
+  class Role {
+    + Guid Id <<PK>>
+    --
+    + string Name
+    + string Description
+    + DateTime CreatedAt
+  }
+
+  class User {
+    + Guid Id <<PK>>
+    --
+    + string Username
+    + string PasswordHash
+    + Guid RoleId <<FK>>
+    + bool IsActive
+    + DateTime CreatedAt
+  }
+
+  Role ||--o{ User : "назначена"
+  
+}
+
+note bottom of identity_db
+  Владелец БД: identity_user
+  СУБД: PostgreSQL 16
+  ORM: Entity Framework Core
+  Минимальный набор полей по ТЗ
+end note
+
+@enduml

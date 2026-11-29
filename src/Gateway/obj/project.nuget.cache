@@ -1,0 +1,11 @@
+{
+  "version": 2,
+  "dgSpecHash": "U0kH66aEv5s=",
+  "success": true,
+  "projectFilePath": "/Users/vazhenin/Project/registry/src/Gateway/Gateway.csproj",
+  "expectedPackageFiles": [
+    "/Users/vazhenin/.nuget/packages/microsoft.aspnetcore.openapi/10.0.11/microsoft.aspnetcore.openapi.10.0.11.nupkg.sha512",
+    "/Users/vazhenin/.nuget/packages/microsoft.openapi/2.7.5/microsoft.openapi.2.7.5.nupkg.sha512"
+  ],
+  "logs": []
+}

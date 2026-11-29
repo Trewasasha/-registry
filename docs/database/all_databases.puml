@@ -1,0 +1,122 @@
+@startuml simplified_databases_no_outbox
+skinparam classAttributeIconSize 0
+skinparam packageStyle rectangle
+skinparam linetype polyline
+
+title Микросервисная архитектура: схема БД\nАС «Регистратура поликлиники»
+
+hide methods
+hide circle
+
+package "identity_db" as idb {
+  class Role {
+    + uuid Id <<PK>>
+    + varchar Name
+    + varchar Description
+  }
+
+  class User {
+    + uuid Id <<PK>>
+    + varchar Username
+    + varchar PasswordHash
+    + uuid RoleId <<FK>>
+    + boolean IsActive
+  }
+
+  Role ||--o{ User
+}
+
+package "patients_db" as pdb {
+  class Patient {
+    + uuid Id <<PK>>
+    + varchar LastName
+    + varchar FirstName
+    + varchar MiddleName
+    + date BirthDate
+    + varchar PolicyNumber
+    + boolean IsDeleted
+  }
+}
+
+package "doctors_db" as ddb {
+  class Specialty {
+    + uuid Id <<PK>>
+    + varchar Name
+  }
+
+  class Doctor {
+    + uuid Id <<PK>>
+    + varchar LastName
+    + varchar FirstName
+    + varchar MiddleName
+    + uuid SpecialtyId <<FK>>
+    + varchar Cabinet
+    + varchar Status
+  }
+
+  class TimeSlot {
+    + uuid Id <<PK>>
+    + uuid DoctorId <<FK>>
+    + timestamp StartsAt
+    + integer DurationMinutes
+    + varchar Status
+  }
+
+  Specialty ||--o{ Doctor
+  Doctor ||--o{ TimeSlot
+}
+
+package "appointments_db" as adb {
+  class Appointment {
+    + uuid Id <<PK>>
+    + uuid PatientId
+    + uuid DoctorId
+    + uuid SlotId
+    + timestamp StartsAt
+    + varchar Status
+  }
+}
+
+package "reports_db" as rdb {
+  class AppointmentFact {
+    + uuid Id <<PK>>
+    + uuid AppointmentId
+    + uuid PatientId
+    + varchar DoctorFio
+    + uuid SpecialtyId
+    + timestamp StartsAt
+    + varchar Status
+  }
+
+  class DailyStats {
+    + uuid Id <<PK>>
+    + date WorkDate
+    + uuid DoctorId
+    + uuid SpecialtyId
+    + integer TotalSlots
+    + integer BookedCount
+    + integer CancelledCount
+    + numeric LoadPercentage
+  }
+}
+
+' === Межсервисные связи ===
+Appointment ..> Patient : "PatientId"
+Appointment ..> Doctor : "DoctorId"
+TimeSlot ..> Doctor : "DoctorId"
+
+DailyStats ..> Doctor : "Analytics"
+
+' === Примечания ===
+note bottom of Appointment
+  **Статусы:** Pending, Confirmed, 
+  Completed, Cancelled, NoShow
+  **Индексы:** (SlotId), (DoctorId, StartsAt)
+end note
+
+note right of TimeSlot
+  **Статусы:** Free, Booked, Blocked, Closed
+  **Блокировка:** SELECT ... FOR UPDATE
+end note
+
+@enduml

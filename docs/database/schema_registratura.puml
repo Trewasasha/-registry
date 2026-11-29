@@ -1,0 +1,97 @@
+@startuml
+skinparam backgroundColor #FFFFFF
+skinparam classBackgroundColor #F9F9F9
+skinparam classBorderColor #333333
+
+package "identity_db" {
+  class "role" as role {
+    + id : uuid {PK}
+    --
+    + name : varchar(100) {UQ}
+    description : varchar(255)
+  }
+
+  class "user" as user {
+    + id : uuid {PK}
+    --
+    + username : varchar(50) {UQ}
+    + password_hash : varchar(255)
+    + role_id : uuid {FK}
+    + is_active : boolean
+  }
+}
+
+package "patient_db" {
+  class "patient" as patient {
+    + id : uuid {PK}
+    --
+    + last_name : varchar(100)
+    + first_name : varchar(100)
+    middle_name : varchar(100)
+    + birth_date : date
+    phone : varchar(20)
+    policy_number : varchar(16)
+    + is_deleted : boolean
+  }
+}
+
+package "doctor_db" {
+  class "specialty" as specialty {
+    + id : uuid {PK}
+    --
+    + name : varchar(100) {UQ}
+  }
+
+  class "doctor" as doctor {
+    + id : uuid {PK}
+    --
+    + last_name : varchar(100)
+    + first_name : varchar(100)
+    middle_name : varchar(100)
+    + specialty_id : uuid {FK}
+    cabinet : varchar(20)
+    + status : varchar(20)
+  }
+
+  class "time_slot" as time_slot {
+    + id : uuid {PK}
+    --
+    + doctor_id : uuid {FK}
+    + starts_at : timestamp
+    + duration_minutes : integer
+    + status : varchar(20)
+  }
+}
+
+package "appointment_db" {
+  class "appointment" as appointment {
+    + id : uuid {PK}
+    --
+    + patient_id : uuid
+    + doctor_id : uuid
+    + slot_id : uuid
+    + starts_at : timestamp
+    + status : varchar(20)
+    cancellation_reason : varchar(100)
+    cancelled_by : varchar(20)
+    + created_at : timestamp
+    + created_by : uuid
+    updated_at : timestamp
+    updated_by : uuid
+    rescheduled_from_id : uuid {FK}
+  }
+}
+
+' Внутренние связи (Foreign Keys)
+role "1" -- "0..*" user : role_id
+specialty "1" -- "0..*" doctor : specialty_id
+doctor "1" -- "0..*" time_slot : doctor_id
+appointment "0..*" -- "0..1" appointment : rescheduled_from_id
+
+' Межсервисные логические связи (без физических внешних ключей)
+patient .. appointment : patient_id
+doctor .. appointment : doctor_id
+time_slot .. appointment : slot_id
+user .. appointment : created_by / updated_by
+
+@enduml

@@ -1,0 +1,118 @@
+@startuml
+skinparam linetype ortho
+skinparam classAttributeIconSize 0
+hide circle
+top to bottom direction
+
+title Компактная схема БД АС ИМО (11 таблиц, единственное число)
+
+class "role" {
+  + id: UUID PK
+  + name: VARCHAR(50)
+  + description: VARCHAR(255)
+}
+
+class "user" {
+  + id: UUID PK
+  + login: VARCHAR(50)
+  + password_hash: VARCHAR(255)
+  + role_id: UUID FK
+  + is_active: BOOLEAN
+}
+
+class "department" {
+  + id: UUID PK
+  + name: VARCHAR(100)
+}
+
+class "responsible_person" {
+  + id: UUID PK
+  + full_name: VARCHAR(150)
+  + position: VARCHAR(100)
+  + department_id: UUID FK
+}
+
+class "equipment" {
+  + id: UUID PK
+  + inv_number: VARCHAR(50)
+  + name: VARCHAR(255)
+  + type: VARCHAR(100)
+  + manufacturer: VARCHAR(100)
+  + serial_number: VARCHAR(100)
+  + cost: NUMERIC(15,2)
+  + status: VARCHAR(50)
+  + department_id: UUID FK
+  + responsible_person_id: UUID FK
+}
+
+class "registration_doc" {
+  + id: UUID PK
+  + doc_number: VARCHAR(50)
+  + doc_date: DATE
+  + supplier: VARCHAR(150)
+  + receipt_date: DATE
+}
+
+class "registration_item" {
+  + id: UUID PK
+  + registration_doc_id: UUID FK
+  + equipment_id: UUID FK
+  + qty_doc: INT
+  + qty_fact: INT
+  + price: NUMERIC(15,2)
+}
+
+class "movement" {
+  + id: UUID PK
+  + equipment_id: UUID FK
+  + move_type: VARCHAR(50)
+  + from_department_id: UUID FK
+  + to_department_id: UUID FK
+  + move_date: TIMESTAMP
+}
+
+class "maintenance_record" {
+  + id: UUID PK
+  + equipment_id: UUID FK
+  + type: VARCHAR(100)
+  + maintenance_date: DATE
+  + next_date: DATE
+  + description: TEXT
+}
+
+class "inventory_check" {
+  + id: UUID PK
+  + check_number: VARCHAR(50)
+  + check_date: DATE
+  + department_id: UUID FK
+  + status: VARCHAR(20)
+}
+
+class "inventory_item" {
+  + id: UUID PK
+  + inventory_check_id: UUID FK
+  + equipment_id: UUID FK
+  + expected_qty: INT
+  + fact_qty: INT
+}
+
+' === СВЯЗИ ===
+user }|--|| role : role_id
+
+responsible_person }|--|| department : department_id
+
+equipment }|--|| department : department_id
+equipment }|--|| responsible_person : responsible_person_id
+
+registration_doc ||--|{ registration_item : registration_doc_id
+registration_item }|--|| equipment : equipment_id
+
+movement }|--|| equipment : equipment_id
+movement }|--o| department : from/to_department_id
+
+maintenance_record }|--|| equipment : equipment_id
+
+inventory_check }|--|| department : department_id
+inventory_check ||--|{ inventory_item : inventory_check_id
+inventory_item }|--|| equipment : equipment_id
+@enduml

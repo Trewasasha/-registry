@@ -1,0 +1,95 @@
+@startuml reports_db
+skinparam classAttributeIconSize 0
+skinparam linetype ortho
+
+title Схема базы данных reports_db\nМикросервис: Report Service
+
+package "reports_db" {
+
+  class AppointmentFact {
+    + Guid Id <<PK>>
+    --
+    + Guid AppointmentId
+    + Guid PatientId
+    + string DoctorFio
+    + Guid SpecialtyId
+    + string SpecialtyName
+    + DateTime StartsAt
+    + string Status
+    + int DurationMinutes
+    + DateTime CreatedAt
+  }
+
+  class DailyStats {
+    + Guid Id <<PK>>
+    --
+    + DateTime WorkDate
+    + Guid DoctorId
+    + string DoctorFio
+    + Guid SpecialtyId
+    + string SpecialtyName
+    + int TotalSlots
+    + int BookedCount
+    + int CompletedCount
+    + int CancelledCount
+    + int NoShowCount
+    + decimal LoadPercentage
+    + DateTime CalculatedAt
+  }
+
+  class IngestedEvent {
+    + Guid Id <<PK>>
+    --
+    + string EventId
+    + string EventType
+    + DateTime ReceivedAt
+    + DateTime ProcessedAt
+  }
+
+  note right of AppointmentFact
+    **Read-модель:**
+    • Денормализованные данные
+    • Оптимизирована для чтения
+    
+    **Индексы:**
+    • На (StartsAt) для фильтрации по периоду
+    • На (DoctorId) для отчётов по врачам
+    • На (SpecialtyId) для отчётов по специальностям
+    • На (Status) для фильтрации
+    
+    **Источник:**
+    • Outbox события из appointments_db
+  end note
+
+  note right of DailyStats
+    **Агрегаты:**
+    • Рассчитываются ежедневно
+    • Или по запросу при формировании отчёта
+    
+    **LoadPercentage:**
+    • (BookedCount / TotalSlots) * 100
+    
+    **Использование:**
+    • Отчёт "Загрузка врачей"
+    • Отчёт "Посещаемость по специальностям"
+  end note
+
+  note right of IngestedEvent
+    **Идемпотентность:**
+    • Уникальный индекс на EventId
+    • Предотвращает дублирование событий
+    
+    **Мониторинг:**
+    • ReceivedAt vs ProcessedAt
+    • Выявление задержек обработки
+  end note
+}
+
+note bottom of reports_db
+  **Владелец БД:** reports_user
+  **ORM:** Entity Framework Core
+  **Требования ТЗ:** п. 4.2.7
+  **Подписка:** на события из других сервисов
+end note
+
+@enduml

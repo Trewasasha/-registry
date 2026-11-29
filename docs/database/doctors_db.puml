@@ -1,0 +1,131 @@
+@startuml doctors_db
+skinparam classAttributeIconSize 0
+skinparam linetype ortho
+
+title Схема базы данных doctors_db\nМикросервис: Doctor & Schedule Service
+
+package "doctors_db" {
+
+  class Specialty {
+    + Guid Id <<PK>>
+    --
+    + string Name
+    + string? Code
+  }
+
+  class Doctor {
+    + Guid Id <<PK>>
+    --
+    + string LastName
+    + string FirstName
+    + string? MiddleName
+    + Guid SpecialtyId <<FK>>
+    + string? Cabinet
+    + string Status
+    + DateTime CreatedAt
+    + DateTime? UpdatedAt
+  }
+
+  class WorkTemplate {
+    + Guid Id <<PK>>
+    --
+    + Guid DoctorId <<FK>>
+    + int Weekday
+    + TimeSpan StartTime
+    + TimeSpan EndTime
+    + int SlotDurationMinutes
+    + TimeSpan? LunchBreakStart
+    + TimeSpan? LunchBreakEnd
+    + DateTime CreatedAt
+  }
+
+  class ScheduleDay {
+    + Guid Id <<PK>>
+    --
+    + Guid DoctorId <<FK>>
+    + DateTime WorkDate
+    + bool IsWorking
+    + TimeSpan? StartTime
+    + TimeSpan? EndTime
+    + string? Comment
+    + DateTime CreatedAt
+  }
+
+  class TimeSlot {
+    + Guid Id <<PK>>
+    --
+    + Guid DoctorId <<FK>>
+    + Guid ScheduleDayId <<FK>>
+    + DateTime StartsAt
+    + int DurationMinutes
+    + string Status
+    + Guid? ReservationKey
+    + DateTime? ExpiresAt
+    + DateTime CreatedAt
+  }
+
+  Specialty ||--o{ Doctor : "имеет"
+  Doctor ||--o{ WorkTemplate : "шаблон"
+  Doctor ||--o{ ScheduleDay : "расписание"
+  Doctor ||--o{ TimeSlot : "слоты"
+  ScheduleDay ||--o{ TimeSlot : "содержит"
+
+  note right of Specialty
+    **Ограничения:**
+    • Name — уникальный индекс
+    • Примеры: Терапевт, Хирург, Кардиолог
+  end note
+
+  note right of Doctor
+    **Status:**
+    • Active — Активен
+    • OnVacation — В отпуске
+    • Dismissed — Уволен
+    
+    **Ограничения:**
+    • FK на Specialty с ON DELETE RESTRICT
+    • Запрет удаления при активных записях
+  end note
+
+  note right of WorkTemplate
+    **Weekday:** 1-7 (Пн-Вс)
+    **SlotDurationMinutes(Приём пациента):** 15, 20, 30
+    
+    **Назначение:**
+    • Массовая генерация слотов
+    • Стандартное расписание врача
+  end note
+
+  note right of ScheduleDay
+    **Индивидуальная корректировка:**
+    • Больничные
+    • Отпуска
+    • Переносы
+    
+    **Ограничения:**
+    • Уникальный индекс на (DoctorId, WorkDate)
+  end note
+
+  note right of TimeSlot
+    **Status:**
+    • Free — Свободен
+    • Booked — Забронирован
+    • Blocked — Заблокирован
+    • Closed — Закрыт
+    
+    **Критические индексы:**
+    • Уникальный на (DoctorId, StartsAt)
+    • Уникальный на ReservationKey (где не NULL)
+    
+    **Атомарное бронирование:**
+    • SELECT ... FOR UPDATE
+  end note
+}
+
+note bottom of doctors_db
+  **Владелец БД:** doctors_user
+  **ORM:** Entity Framework Core
+  **Требования ТЗ:** п. 4.2.3, 4.2.4
+end note
+
+@enduml
