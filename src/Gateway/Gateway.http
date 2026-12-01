@@ -1,0 +1,10 @@
+@Gateway_HostAddress = http://localhost:5025
+
+### Вход через шлюз
+POST {{Gateway_HostAddress}}/api/v1/auth/login
+Content-Type: application/json
+
+{ "username": "admin", "password": "Admin12345" }
+
+### Проверка шлюза
+GET {{Gateway_HostAddress}}/health

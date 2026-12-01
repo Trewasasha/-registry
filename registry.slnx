@@ -11,4 +11,7 @@
   <Folder Name="/src/Shared/">
     <Project Path="src/Shared/Registry.Contracts/Registry.Contracts.csproj" />
   </Folder>
+  <Folder Name="/src/Services/Doctors/">
+    <Project Path="src/Services/Doctors.Api/Doctors.Api/Doctors.Api.csproj" />
+  </Folder>
 </Solution>

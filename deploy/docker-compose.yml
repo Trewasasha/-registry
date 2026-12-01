@@ -1,0 +1,97 @@
+name: registry
+
+services:
+  postgres:
+    image: postgres:16-alpine
+    container_name: registry-postgres
+    restart: unless-stopped
+    environment:
+      POSTGRES_USER: ${POSTGRES_ADMIN_USER:?задайте POSTGRES_ADMIN_USER в deploy/.env}
+      POSTGRES_PASSWORD: ${POSTGRES_ADMIN_PASSWORD:?задайте POSTGRES_ADMIN_PASSWORD в deploy/.env}
+      POSTGRES_DB: postgres
+      IDENTITY_DB_USER: ${IDENTITY_DB_USER:?}
+      IDENTITY_DB_PASSWORD: ${IDENTITY_DB_PASSWORD:?}
+      PATIENT_DB_USER: ${PATIENT_DB_USER:?}
+      PATIENT_DB_PASSWORD: ${PATIENT_DB_PASSWORD:?}
+      DOCTOR_DB_USER: ${DOCTOR_DB_USER:?}
+      DOCTOR_DB_PASSWORD: ${DOCTOR_DB_PASSWORD:?}
+      APPOINTMENT_DB_USER: ${APPOINTMENT_DB_USER:?}
+      APPOINTMENT_DB_PASSWORD: ${APPOINTMENT_DB_PASSWORD:?}
+    ports:
+      # Только локальный доступ (для разработки и dotnet run). Во внешнюю сеть порт не публикуется.
+      - "127.0.0.1:${POSTGRES_PORT:-5433}:5432"
+    volumes:
+      - postgres_data:/var/lib/postgresql/data
+      - ./postgres/init:/docker-entrypoint-initdb.d:ro
+      - ./postgres/backups:/backups
+    healthcheck:
+      test: ["CMD-SHELL", "pg_isready -U $${POSTGRES_USER} -d postgres"]
+      interval: 10s
+      timeout: 5s
+      retries: 5
+      start_period: 10s
+    networks:
+      - backend
+    mem_limit: 1g
+
+  identity-api:
+    build:
+      context: ../src
+      dockerfile: Services/Identity/Identity.Api/Dockerfile
+    container_name: registry-identity-api
+    restart: unless-stopped
+    depends_on:
+      postgres:
+        condition: service_healthy
+    environment:
+      ASPNETCORE_ENVIRONMENT: Development     
+      ASPNETCORE_URLS: http://+:8080
+      ConnectionStrings__IdentityDb: Host=postgres;Port=5432;Database=identity_db;Username=${IDENTITY_DB_USER};Password=${IDENTITY_DB_PASSWORD}
+      JwtSetting__Key: ${JWT_KEY:?задайте JWT_KEY в deploy/.env}
+      Seed__AdminPassword: ${ADMIN_INITIAL_PASSWORD:?задайте ADMIN_INITIAL_PASSWORD в deploy/.env}
+    ports:
+      - "127.0.0.1:5001:8080"
+    networks:
+      - backend
+
+  patients-api:
+    build:
+      context: ../src
+      dockerfile: Services/Patients.Api/Patients.Api/Dockerfile
+    container_name: registry-patients-api
+    restart: unless-stopped
+    depends_on:
+      postgres:
+        condition: service_healthy
+    environment:
+      ASPNETCORE_URLS: http://+:8080
+      ConnectionStrings__PatientDb: Host=postgres;Port=5432;Database=patient_db;Username=${PATIENT_DB_USER};Password=${PATIENT_DB_PASSWORD}
+      JwtSetting__Key: ${JWT_KEY:?}
+    networks:
+      - backend
+
+  gateway:
+    build:
+      context: ../src
+      dockerfile: Gateway/Dockerfile
+    container_name: registry-gateway
+    restart: unless-stopped
+    depends_on:
+      - identity-api
+      - patients-api
+    environment:
+      ASPNETCORE_URLS: http://+:8080
+      JwtSetting__Key: ${JWT_KEY:?}
+    ports:
+      # Единственная точка входа для клиентов (ТЗ, п. 4.1.1.2). Внутренние сервисы наружу не опубликованы.
+      - "${GATEWAY_PORT:-8080}:8080"
+    networks:
+      - backend
+
+volumes:
+  postgres_data:
+    driver: local
+
+networks:
+  backend:
+    driver: bridge

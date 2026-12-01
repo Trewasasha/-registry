@@ -1,0 +1,12 @@
+@Identity_HostAddress = http://localhost:5096
+
+### Вход
+POST {{Identity_HostAddress}}/api/v1/auth/login
+Content-Type: application/json
+Accept: application/json
+
+{ "username": "admin", "password": "Admin12345" }
+
+### Текущий пользователь (подставьте токен)
+GET {{Identity_HostAddress}}/api/v1/auth/me
+Authorization: Bearer <TOKEN>

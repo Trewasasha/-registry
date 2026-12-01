@@ -1,0 +1,22 @@
+@Patients_HostAddress = http://localhost:5273
+@Token = <TOKEN из /api/v1/auth/login>
+
+### Регистрация пациента
+POST {{Patients_HostAddress}}/api/v1/patients
+Authorization: Bearer {{Token}}
+Content-Type: application/json
+Accept: application/json
+
+{
+  "lastName": "Иванов",
+  "firstName": "Иван",
+  "middleName": "Петрович",
+  "birthDate": "1985-03-12",
+  "phone": "+79001110001",
+  "policyNumber": "7200000000000001"
+}
+
+### Поиск (достаточно одного критерия)
+GET {{Patients_HostAddress}}/api/v1/patients?searchString=Иванов&page=1&pageSize=20
+Authorization: Bearer {{Token}}
+Accept: application/json
