@@ -2,9 +2,11 @@
   <Folder Name="/src/">
     <Project Path="src/Gateway/Gateway.csproj" />
   </Folder>
-  <Folder Name="/src/Services/" />
   <Folder Name="/src/Services/Identity/">
     <Project Path="src/Services/Identity/Identity.Api/Identity.Api.csproj" />
+  </Folder>
+  <Folder Name="/src/Services/Patients/">
+    <Project Path="src/Services/Patients.Api/Patients.Api/Patients.Api.csproj" />
   </Folder>
   <Folder Name="/src/Shared/">
     <Project Path="src/Shared/Registry.Contracts/Registry.Contracts.csproj" />
