@@ -69,6 +69,22 @@ services:
       JwtSetting__Key: ${JWT_KEY:?}
     networks:
       - backend
+  
+  doctors-api:
+    build:
+      context: ../src
+      dockerfile: Services/Doctors.Api/Doctors.Api/Dockerfile
+    container_name: registry-doctors-api
+    restart: unless-stopped
+    depends_on:
+      postgres:
+        condition: service_healthy
+    environment:
+      ASPNETCORE_URLS: http://+:8080
+      ConnectionStrings__DoctorDb: Host=postgres;Port=5432;Database=doctor_db;Username=${DOCTOR_DB_USER};Password=${DOCTOR_DB_PASSWORD}
+      JwtSetting__Key: ${JWT_KEY:?}
+    networks:
+      - backend
 
   gateway:
     build:
@@ -79,6 +95,7 @@ services:
     depends_on:
       - identity-api
       - patients-api
+      - doctors-api
     environment:
       ASPNETCORE_URLS: http://+:8080
       JwtSetting__Key: ${JWT_KEY:?}

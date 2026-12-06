@@ -24,4 +24,9 @@ public static class ErrorCodes
     // Patients
     public const string PatientNotFound = "PATIENT_NOT_FOUND";
     public const string PatientAlreadyExists = "PATIENT_ALREADY_EXISTS";
+    
+    //Doctor
+    public const string SpecialtyNotFound = "SPECIALTY_NOT_FOUND";
+    public const string SpecialtyAlreadyExists = "SPECIALTY_ALREADY_EXISTS";
+    public const string SpecialtyInUse = "SPECIALTY_IN_USE";
 }

@@ -9,4 +9,6 @@ public static class RegistryRoles
     public const string Manager = "Manager";
 
     public const string AdministratorOrRegistry = Administrator + "," + RegistryEmployee;
+    public const string AdministratorOrScheduleManager = Administrator + "," + ScheduleManager;
+    
 }
