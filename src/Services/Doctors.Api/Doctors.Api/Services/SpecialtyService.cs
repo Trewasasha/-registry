@@ -1,7 +1,6 @@
 using Doctors.Api.Data;
 using Doctors.Api.DTO;
 using Microsoft.EntityFrameworkCore;
-using Microsoft.EntityFrameworkCore.Query.SqlExpressions;
 using Npgsql;
 using Registry.Contracts.Api;
 

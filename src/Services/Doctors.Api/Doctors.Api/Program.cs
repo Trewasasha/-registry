@@ -1,3 +1,5 @@
+using System.Text.Json;
+using System.Text.Json.Serialization;
 using Doctors.Api.Data;
 using Doctors.Api.Services;
 using Registry.Contracts.Hosting;
@@ -12,6 +14,13 @@ builder.Services.AddScoped<ISpecialtyService, SpecialtyService>();
 builder.Services.AddRegistryApi();
 builder.Services.AddRegistryJwtAuth(builder.Configuration);
 builder.Services.AddRegistryDbHealthCheck<DoctorDbContext>();
+
+builder.Services.AddControllers().AddJsonOptions(options =>
+{
+    options.JsonSerializerOptions.Converters.Add(
+        new JsonStringEnumConverter(JsonNamingPolicy.CamelCase));
+});
+
 
 builder.Services.AddEndpointsApiExplorer();
 builder.Services.AddSwaggerGen();

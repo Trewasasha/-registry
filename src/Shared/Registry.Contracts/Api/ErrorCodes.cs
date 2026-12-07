@@ -29,4 +29,10 @@ public static class ErrorCodes
     public const string SpecialtyNotFound = "SPECIALTY_NOT_FOUND";
     public const string SpecialtyAlreadyExists = "SPECIALTY_ALREADY_EXISTS";
     public const string SpecialtyInUse = "SPECIALTY_IN_USE";
+    public const string DoctorNotFound = "DOCTOR_NOT_FOUND";
+    public const string DoctorAlreadyExists = "DOCTOR_ALREADY_EXISTS";
+    public const string SlotNotFound = "SLOT_NOT_FOUND";
+    public const string SlotOverlap = "SLOT_OVERLAP";
+    public const string SlotNotAvailable = "SLOT_NOT_AVAILABLE";
+    public const string SlotInPast = "SLOT_IN_PAST";
 }
