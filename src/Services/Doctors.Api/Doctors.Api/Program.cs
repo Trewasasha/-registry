@@ -10,6 +10,7 @@ builder.AddDoctorsDb();
 
 
 builder.Services.AddScoped<ISpecialtyService, SpecialtyService>();
+builder.Services.AddScoped<IDoctorService, DoctorService>();
 
 builder.Services.AddRegistryApi();
 builder.Services.AddRegistryJwtAuth(builder.Configuration);

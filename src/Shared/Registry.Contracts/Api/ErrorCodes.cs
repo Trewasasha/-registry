@@ -12,6 +12,7 @@ public static class ErrorCodes
     public const string TooManyRequests = "TOO_MANY_REQUESTS";
     public const string InternalError = "INTERNAL_ERROR";
     public const string ServiceUnavailable = "SERVICE_UNAVAILABLE";
+    public const string ForeignKeyViolation = "FOREIGN_KEY_NOT_FOUND";
 
     // Identity
     public const string InvalidCredentials = "INVALID_CREDENTIALS";
