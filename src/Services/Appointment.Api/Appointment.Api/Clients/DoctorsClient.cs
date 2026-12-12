@@ -1,6 +1,9 @@
+
 using System.Net;
 using System.Net.Http.Headers;
 using System.Net.Http.Json;
+using System.Text.Json;
+using System.Text.Json.Serialization;
 using Appointment.Api.DTO;
 using Registry.Contracts.Api;
 
@@ -8,6 +11,16 @@ namespace Appointment.Api.Clients;
 
 public class DoctorsClient(HttpClient httpClient)
 {
+    // Doctors.Api отдаёт enum строкой (camelCase), например "active".
+    private static readonly JsonSerializerOptions JsonOptions = new(
+        JsonSerializerDefaults.Web)
+    {
+        Converters =
+        {
+            new JsonStringEnumConverter(JsonNamingPolicy.CamelCase)
+        }
+    };
+
     public async Task<DoctorDto> GetDoctorAsync(
         Guid doctorId,
         string accessToken,
@@ -28,7 +41,8 @@ public class DoctorsClient(HttpClient httpClient)
 
             var result = await response.Content
                 .ReadFromJsonAsync<ApiResponse<DoctorDto>>(
-                    cancellationToken: cancellationToken);
+                    JsonOptions,
+                    cancellationToken);
 
             if (response.StatusCode == HttpStatusCode.NotFound)
             {

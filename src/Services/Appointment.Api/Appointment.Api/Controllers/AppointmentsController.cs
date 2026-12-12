@@ -7,8 +7,6 @@ using Microsoft.AspNetCore.Mvc;
 using Registry.Contracts.Api;
 using Registry.Contracts.Security;
 
-// TODO: добавьте using для RegistryRoles и ClaimsExtensions (GetUserId)
-// — Rider подскажет по Alt+Enter, как в Doctors.Api.
 
 namespace Appointment.Api.Controllers;
 
