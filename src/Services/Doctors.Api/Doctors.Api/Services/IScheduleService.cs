@@ -31,4 +31,8 @@ public interface IScheduleService
 
     // Шаг 11: свободные и заблокированные слоты, время начала которых прошло, становятся Closed
     Task<int> ClosePastSlotsAsync(CancellationToken cancellationToken);
+    
+    Task<TimeSlotResponse> CloseSlotAsync(
+        Guid slotId,
+        CancellationToken cancellationToken);
 }

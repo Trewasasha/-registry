@@ -14,4 +14,7 @@
   <Folder Name="/src/Services/Doctors/">
     <Project Path="src/Services/Doctors.Api/Doctors.Api/Doctors.Api.csproj" />
   </Folder>
+  <Folder Name="/src/Services/Appointment/">
+    <Project Path="src/Services/Appointment.Api/Appointment.Api/Appointment.Api.csproj" />
+  </Folder>
 </Solution>

@@ -152,4 +152,20 @@ public class ScheduleController(IScheduleService scheduleService) : ControllerBa
         var count = await scheduleService.ClosePastSlotsAsync(cancellationToken);
         return Ok(ApiResponse<int>.Ok(count));
     }
+    
+    [HttpPost("slots/{slotId:guid}/close")]
+    [Authorize(Roles = RegistryRoles.AdministratorOrRegistry)]
+    [ProducesResponseType(StatusCodes.Status200OK)]
+    [ProducesResponseType(StatusCodes.Status404NotFound)]
+    [ProducesResponseType(StatusCodes.Status409Conflict)]
+    public async Task<IActionResult> CloseSlot(
+        Guid slotId,
+        CancellationToken cancellationToken)
+    {
+        var slot = await scheduleService.CloseSlotAsync(
+            slotId,
+            cancellationToken);
+
+        return Ok(ApiResponse<TimeSlotResponse>.Ok(slot));
+    }
 }

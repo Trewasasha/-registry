@@ -385,6 +385,49 @@ public class ScheduleService(DoctorDbContext db, IClinicClock clock, ILogger<Sch
         return closed;
     }
 
+    public async Task<TimeSlotResponse> CloseSlotAsync(
+        Guid slotId,
+        CancellationToken cancellationToken)
+    {
+        // Атомарно закрываем только занятый слот.
+        var affected = await db.TimeSlots
+            .Where(ts => ts.Id == slotId && ts.Status == SlotStatus.Booked)
+            .ExecuteUpdateAsync(
+                s => s.SetProperty(ts => ts.Status, SlotStatus.Closed),
+                cancellationToken);
+
+        if (affected > 0)
+        {
+            logger.LogInformation(
+                "Занятый слот {SlotId} закрыт",
+                slotId);
+
+            return await GetSlotAsync(slotId, cancellationToken);
+        }
+
+        // Если UPDATE ничего не изменил, выясняем причину.
+        var currentStatus = await db.TimeSlots
+            .AsNoTracking()
+            .Where(ts => ts.Id == slotId)
+            .Select(ts => (SlotStatus?)ts.Status)
+            .FirstOrDefaultAsync(cancellationToken);
+
+        if (currentStatus is null)
+        {
+            throw SlotNotFound(slotId);
+        }
+
+        // Повторное закрытие считаем успешным (идемпотентность).
+        if (currentStatus == SlotStatus.Closed)
+        {
+            return await GetSlotAsync(slotId, cancellationToken);
+        }
+
+        throw new ConflictException(
+            ErrorCodes.SlotNotAvailable,
+            "Закрыть можно только занятый слот.");
+    }
+
     // ---------------------------------------------------------------------
     // Вспомогательные методы
     // ---------------------------------------------------------------------

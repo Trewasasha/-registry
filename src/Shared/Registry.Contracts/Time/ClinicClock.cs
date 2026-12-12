@@ -1,3 +1,5 @@
+using Microsoft.Extensions.Configuration;
+
 namespace Doctors.Api.Services;
 
 /// <summary>Текущее местное время поликлиники (Kind = Unspecified, как в колонке starts_at).</summary>

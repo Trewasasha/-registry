@@ -85,6 +85,24 @@ services:
       JwtSetting__Key: ${JWT_KEY:?}
     networks:
       - backend
+        
+  appointment-api:
+    build:
+      context: ../src
+      dockerfile: Services/Appointment.Api/Appointment.Api/Dockerfile
+    container_name: registry-appointment-api
+    restart: unless-stopped
+    depends_on:
+      postgres:
+        condition: service_healthy
+    environment:
+      ASPNETCORE_URLS: http://+:8080
+      ConnectionStrings__AppointmentDb: Host=postgres;Port=5432;Database=appointment_db;Username=${APPOINTMENT_DB_USER};Password=${APPOINTMENT_DB_PASSWORD}
+      JwtSetting__Key: ${JWT_KEY:?}
+      Services__Patients__BaseUrl: http://patients-api:8080
+      Services__Doctors__BaseUrl: http://doctors-api:8080
+    networks:
+      - backend
 
   gateway:
     build:
