@@ -13,4 +13,5 @@ public interface IDoctorService
    Task<DoctorResponse> UpdateStatusAsync(Guid id, DoctorStatusRequest request, CancellationToken cancellationToken);
    
    Task<PagedResult<DoctorResponse>> SearchAsync(DoctorSearchParams searchParams, CancellationToken cancellationToken);
+   
 }

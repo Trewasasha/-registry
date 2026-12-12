@@ -11,6 +11,8 @@ builder.AddDoctorsDb();
 
 builder.Services.AddScoped<ISpecialtyService, SpecialtyService>();
 builder.Services.AddScoped<IDoctorService, DoctorService>();
+builder.Services.AddScoped<IScheduleService, ScheduleService>();
+builder.Services.AddSingleton<IClinicClock, ClinicClock>();
 
 builder.Services.AddRegistryApi();
 builder.Services.AddRegistryJwtAuth(builder.Configuration);

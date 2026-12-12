@@ -13,7 +13,7 @@ public class DoctorSearchParams
     [EnumDataType(typeof(DoctorStatus), ErrorMessage = "Указан недопустимый статус врача.")]
     public DoctorStatus? Status { get; set; }
     
-    [Range(1, int.MaxValue, ErrorMessage = "Номер страницы должен быть не меньше 1.")]
+    [Range(1, 100_000, ErrorMessage = "Номер страницы должен быть от 1 до 100000.")]
     public int Page { get; set; } = 1;
     
     [Range(1, 100, ErrorMessage = "Размер страницы должен быть от 1 до 100.")]

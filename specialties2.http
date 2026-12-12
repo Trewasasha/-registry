@@ -1,0 +1,1873 @@
+### =====================================================================
+### Проверка АС «Регистратура»: вход и справочник специальностей
+### Все запросы идут через Gateway. Запускайте сверху вниз (кнопка ▶ у каждого).
+### Формат: HTTP-клиент JetBrains Rider (файлы .http).
+### =====================================================================
+
+@host = http://localhost:8080
+# Пароль администратора = ADMIN_INITIAL_PASSWORD из deploy/.env.
+# Для реальной работы вынесите в http-client.private.env.json и не коммитьте.
+@adminPassword = Admin12345
+@employeeLogin = employee_test
+@employeePassword = Employee12345
+
+### ---------------------------------------------------------------------
+### 1. Вход администратором (сохраняет токен в переменную adminToken)
+### ---------------------------------------------------------------------
+POST {{host}}/api/v1/auth/login
+Content-Type: application/json
+
+{
+  "username": "admin",
+  "password": "{{adminPassword}}"
+}
+
+> {%
+    // Имя поля с токеном может отличаться (token / accessToken): проверяем оба.
+    const d = response.body.data || {};
+    const t = d.accessToken || d.token;
+    client.test("Вход выполнен, токен получен", function () {
+        client.assert(response.status === 200, "Ожидали 200, получили " + response.status);
+        client.assert(!!t, "В ответе нет токена: проверьте имя поля в LoginResponse");
+    });
+    client.global.set("adminToken", t);
+%}
+
+### ---------------------------------------------------------------------
+### 2. Создать пользователя с ролью RegistryEmployee (для проверки 403)
+### Повторный запуск вернёт 409 USER_ALREADY_EXISTS — это нормально.
+### ---------------------------------------------------------------------
+POST {{host}}/api/v1/users
+Authorization: Bearer {{adminToken}}
+Content-Type: application/json
+
+{
+  "username": "{{employeeLogin}}",
+  "password": "{{employeePassword}}",
+  "role": "RegistryEmployee"
+}
+
+### ---------------------------------------------------------------------
+### 3. Вход сотрудником регистратуры (сохраняет employeeToken)
+### ---------------------------------------------------------------------
+POST {{host}}/api/v1/auth/login
+Content-Type: application/json
+
+{
+  "username": "{{employeeLogin}}",
+  "password": "{{employeePassword}}"
+}
+
+> {%
+    const d = response.body.data || {};
+    client.global.set("employeeToken", d.accessToken || d.token);
+%}
+
+### =====================================================================
+### ВРАЧИ
+### Запускайте сверху вниз. Врачей физически не удаляем, поэтому тестовые
+### записи «Автотест-...» остаются в БД после прогона (это нормально).
+### Значения статуса сравниваем без учёта регистра (в JSON они в camelCase).
+### =====================================================================
+
+### В1. Ищем тестовую специальность «Автотест-Терапевт» (запоминает docSpecialtyId)
+GET {{host}}/api/v1/specialties
+Authorization: Bearer {{adminToken}}
+
+> {%
+    const list = response.body.data || [];
+    const found = list.find(s => s.name === "Автотест-Терапевт");
+    if (found) {
+        client.global.set("docSpecialtyId", found.id);
+    }
+    client.test("200", function () {
+        client.assert(response.status === 200, "Статус " + response.status);
+    });
+%}
+
+### В2. Создаём «Автотест-Терапевт», если её ещё нет. 201 при первом запуске, 409 при повторных.
+POST {{host}}/api/v1/specialties
+Authorization: Bearer {{adminToken}}
+Content-Type: application/json
+
+{
+  "name": "Автотест-Терапевт"
+}
+
+> {%
+    client.test("201 или 409 (уже есть)", function () {
+        client.assert(response.status === 201 || response.status === 409, "Статус " + response.status);
+    });
+    if (response.status === 201) {
+        client.global.set("docSpecialtyId", response.body.data.id);
+    }
+%}
+
+### ---------------------------------------------------------------------
+### Создание
+### ---------------------------------------------------------------------
+
+### В3. Создание врача — ожидаем 201, Location, статус Active
+POST {{host}}/api/v1/doctors
+Authorization: Bearer {{adminToken}}
+Content-Type: application/json
+
+{
+  "lastName": "Автотест-Иванов",
+  "firstName": "Иван",
+  "middleName": "Иванович",
+  "specialtyId": "{{docSpecialtyId}}",
+  "cabinet": "101"
+}
+
+> {%
+    client.test("201 Created", function () {
+        client.assert(response.status === 201, "Статус " + response.status);
+    });
+    client.test("Есть Location", function () {
+        client.assert(!!response.headers.valueOf("Location"), "Нет заголовка Location");
+    });
+    client.test("Поля на своих местах (фамилия и имя не перепутаны)", function () {
+        const d = response.body.data;
+        client.assert(d.lastName === "Автотест-Иванов", "lastName: " + d.lastName);
+        client.assert(d.firstName === "Иван", "firstName: " + d.firstName);
+        client.assert(d.middleName === "Иванович", "middleName: " + d.middleName);
+        client.assert(d.cabinet === "101", "cabinet: " + d.cabinet);
+        client.assert(d.specialtyName === "Автотест-Терапевт", "specialtyName: " + d.specialtyName);
+    });
+    client.test("Статус Active словом", function () {
+        client.assert(String(response.body.data.status).toLowerCase() === "active", "status: " + response.body.data.status);
+    });
+    client.global.set("doctorId", response.body.data.id);
+%}
+
+### В4. Нормализация: лишние пробелы, пустое отчество -> null, кабинет схлопывается
+POST {{host}}/api/v1/doctors
+Authorization: Bearer {{adminToken}}
+Content-Type: application/json
+
+{
+  "lastName": "   Автотест-Петров   ",
+  "firstName": "  Пётр   ",
+  "middleName": "   ",
+  "specialtyId": "{{docSpecialtyId}}",
+  "cabinet": "  12    А "
+}
+
+> {%
+    client.test("201", function () {
+        client.assert(response.status === 201, "Статус " + response.status);
+    });
+    client.test("Данные нормализованы", function () {
+        const d = response.body.data;
+        client.assert(d.lastName === "Автотест-Петров", "lastName: '" + d.lastName + "'");
+        client.assert(d.firstName === "Пётр", "firstName: '" + d.firstName + "'");
+        client.assert(d.middleName === null, "middleName должно быть null, а не '" + d.middleName + "'");
+        client.assert(d.cabinet === "12 А", "cabinet: '" + d.cabinet + "'");
+    });
+    client.global.set("doctor2Id", response.body.data.id);
+%}
+
+### В5. Несуществующая специальность — ожидаем 404 SPECIALTY_NOT_FOUND
+POST {{host}}/api/v1/doctors
+Authorization: Bearer {{adminToken}}
+Content-Type: application/json
+
+{
+  "lastName": "Автотест-Сидоров",
+  "firstName": "Сидор",
+  "specialtyId": "00000000-0000-0000-0000-000000000001"
+}
+
+> {%
+    client.test("404 SPECIALTY_NOT_FOUND", function () {
+        client.assert(response.status === 404, "Статус " + response.status);
+        client.assert(response.body.errors[0].code === "SPECIALTY_NOT_FOUND", "Другой код");
+    });
+%}
+
+### В6. Пустая фамилия из пробелов — ожидаем 400 INVALID_REQUEST
+POST {{host}}/api/v1/doctors
+Authorization: Bearer {{adminToken}}
+Content-Type: application/json
+
+{
+  "lastName": "   ",
+  "firstName": "Иван",
+  "specialtyId": "{{docSpecialtyId}}"
+}
+
+> {%
+    client.test("400 INVALID_REQUEST", function () {
+        client.assert(response.status === 400, "Статус " + response.status);
+        client.assert(response.body.errors[0].code === "INVALID_REQUEST", "Другой код");
+    });
+%}
+
+### В7. Без специальности — ожидаем 400
+POST {{host}}/api/v1/doctors
+Authorization: Bearer {{adminToken}}
+Content-Type: application/json
+
+{
+  "lastName": "Автотест-Без-Специальности",
+  "firstName": "Иван"
+}
+
+> {%
+    client.test("400", function () {
+        client.assert(response.status === 400, "Статус " + response.status);
+    });
+%}
+
+### В8. Слишком длинная фамилия (> 100 символов) — ожидаем 400
+POST {{host}}/api/v1/doctors
+Authorization: Bearer {{adminToken}}
+Content-Type: application/json
+
+{
+  "lastName": "ДлиннаяФамилияДлиннаяФамилияДлиннаяФамилияДлиннаяФамилияДлиннаяФамилияДлиннаяФамилияДлиннаяФамилияывывывыв",
+  "firstName": "Иван",
+  "specialtyId": "{{docSpecialtyId}}"
+}
+
+> {%
+    client.test("400", function () {
+        client.assert(response.status === 400, "Статус " + response.status);
+    });
+%}
+
+### ---------------------------------------------------------------------
+### Чтение и обновление
+### ---------------------------------------------------------------------
+
+### В9. Получение по id — ожидаем 200
+GET {{host}}/api/v1/doctors/{{doctorId}}
+Authorization: Bearer {{adminToken}}
+
+> {%
+    client.test("200 и тот же врач", function () {
+        client.assert(response.status === 200, "Статус " + response.status);
+        client.assert(response.body.data.id === client.global.get("doctorId"), "Другой id");
+        client.assert(response.body.data.lastName === "Автотест-Иванов", "Другая фамилия");
+    });
+%}
+
+### В10. Несуществующий врач — ожидаем 404 DOCTOR_NOT_FOUND
+GET {{host}}/api/v1/doctors/00000000-0000-0000-0000-000000000001
+Authorization: Bearer {{adminToken}}
+
+> {%
+    client.test("404 DOCTOR_NOT_FOUND", function () {
+        client.assert(response.status === 404, "Статус " + response.status);
+        client.assert(response.body.errors[0].code === "DOCTOR_NOT_FOUND", "Другой код");
+    });
+%}
+
+### В11. Обновление — ожидаем 200 и новый кабинет
+PUT {{host}}/api/v1/doctors/{{doctorId}}
+Authorization: Bearer {{adminToken}}
+Content-Type: application/json
+
+{
+  "lastName": "Автотест-Иванов",
+  "firstName": "Иван",
+  "middleName": "Иванович",
+  "specialtyId": "{{docSpecialtyId}}",
+  "cabinet": "202"
+}
+
+> {%
+    client.test("200 и новый кабинет", function () {
+        client.assert(response.status === 200, "Статус " + response.status);
+        client.assert(response.body.data.cabinet === "202", "cabinet: " + response.body.data.cabinet);
+    });
+%}
+
+### В12. Обновление несуществующего врача — ожидаем 404 DOCTOR_NOT_FOUND
+PUT {{host}}/api/v1/doctors/00000000-0000-0000-0000-000000000001
+Authorization: Bearer {{adminToken}}
+Content-Type: application/json
+
+{
+  "lastName": "Автотест-Иванов",
+  "firstName": "Иван",
+  "specialtyId": "{{docSpecialtyId}}"
+}
+
+> {%
+    client.test("404 DOCTOR_NOT_FOUND", function () {
+        client.assert(response.status === 404, "Статус " + response.status);
+        client.assert(response.body.errors[0].code === "DOCTOR_NOT_FOUND", "Другой код");
+    });
+%}
+
+### В13. Обновление с несуществующей специальностью — ожидаем 404 SPECIALTY_NOT_FOUND
+PUT {{host}}/api/v1/doctors/{{doctorId}}
+Authorization: Bearer {{adminToken}}
+Content-Type: application/json
+
+{
+  "lastName": "Автотест-Иванов",
+  "firstName": "Иван",
+  "specialtyId": "00000000-0000-0000-0000-000000000001"
+}
+
+> {%
+    client.test("404 SPECIALTY_NOT_FOUND", function () {
+        client.assert(response.status === 404, "Статус " + response.status);
+        client.assert(response.body.errors[0].code === "SPECIALTY_NOT_FOUND", "Другой код");
+    });
+%}
+
+### ---------------------------------------------------------------------
+### Смена статуса
+### ---------------------------------------------------------------------
+
+### В14. Статус OnVacation — ожидаем 200
+PATCH {{host}}/api/v1/doctors/{{doctorId}}/status
+Authorization: Bearer {{adminToken}}
+Content-Type: application/json
+
+{
+  "status": "OnVacation"
+}
+
+> {%
+    client.test("200 и статус OnVacation", function () {
+        client.assert(response.status === 200, "Статус " + response.status);
+        client.assert(String(response.body.data.status).toLowerCase() === "onvacation", "status: " + response.body.data.status);
+    });
+%}
+
+### В15. Повторная установка того же статуса — ожидаем 200 (идемпотентно)
+PATCH {{host}}/api/v1/doctors/{{doctorId}}/status
+Authorization: Bearer {{adminToken}}
+Content-Type: application/json
+
+{
+  "status": "OnVacation"
+}
+
+> {%
+    client.test("200", function () {
+        client.assert(response.status === 200, "Статус " + response.status);
+    });
+%}
+
+### В16. Неизвестное слово вместо статуса — ожидаем 400
+PATCH {{host}}/api/v1/doctors/{{doctorId}}/status
+Authorization: Bearer {{adminToken}}
+Content-Type: application/json
+
+{
+  "status": "Foo"
+}
+
+> {%
+    client.test("400", function () {
+        client.assert(response.status === 400, "Статус " + response.status);
+    });
+%}
+
+### В17. Число вместо статуса — ожидаем 400
+PATCH {{host}}/api/v1/doctors/{{doctorId}}/status
+Authorization: Bearer {{adminToken}}
+Content-Type: application/json
+
+{
+  "status": 7
+}
+
+> {%
+    client.test("400", function () {
+        client.assert(response.status === 400, "Статус " + response.status);
+    });
+%}
+
+### В18. Без поля статуса — ожидаем 400
+PATCH {{host}}/api/v1/doctors/{{doctorId}}/status
+Authorization: Bearer {{adminToken}}
+Content-Type: application/json
+
+{
+}
+
+> {%
+    client.test("400", function () {
+        client.assert(response.status === 400, "Статус " + response.status);
+    });
+%}
+
+### В19. Статус несуществующему врачу — ожидаем 404 DOCTOR_NOT_FOUND
+PATCH {{host}}/api/v1/doctors/00000000-0000-0000-0000-000000000001/status
+Authorization: Bearer {{adminToken}}
+Content-Type: application/json
+
+{
+  "status": "Dismissed"
+}
+
+> {%
+    client.test("404 DOCTOR_NOT_FOUND", function () {
+        client.assert(response.status === 404, "Статус " + response.status);
+        client.assert(response.body.errors[0].code === "DOCTOR_NOT_FOUND", "Другой код");
+    });
+%}
+
+### ---------------------------------------------------------------------
+### Поиск (врач doctorId сейчас в статусе OnVacation)
+### ---------------------------------------------------------------------
+
+### В20. Поиск по части фамилии в другом регистре — ожидаем 200 и X-Total-Count >= 2
+GET {{host}}/api/v1/doctors?lastName=автотест
+Authorization: Bearer {{adminToken}}
+
+> {%
+    client.test("200, список и X-Total-Count", function () {
+        client.assert(response.status === 200, "Статус " + response.status);
+        client.assert(Array.isArray(response.body.data), "data не массив");
+        const total = parseInt(response.headers.valueOf("X-Total-Count"));
+        client.assert(total >= 2, "X-Total-Count: " + total);
+    });
+%}
+
+### В21. Фильтр по специальности и статусу OnVacation — в списке есть doctorId, все OnVacation
+GET {{host}}/api/v1/doctors?specialtyId={{docSpecialtyId}}&status=OnVacation
+Authorization: Bearer {{adminToken}}
+
+> {%
+    client.test("200 и только OnVacation", function () {
+        client.assert(response.status === 200, "Статус " + response.status);
+        const items = response.body.data;
+        client.assert(items.length >= 1, "Список пуст");
+        client.assert(items.every(d => String(d.status).toLowerCase() === "onvacation"), "Есть врачи с другим статусом");
+        client.assert(items.some(d => d.id === client.global.get("doctorId")), "Нет doctorId в списке");
+    });
+%}
+
+### В22. Пагинация: pageSize=1 — ровно один элемент, X-Total-Count больше размера страницы
+GET {{host}}/api/v1/doctors?lastName=автотест&page=1&pageSize=1
+Authorization: Bearer {{adminToken}}
+
+> {%
+    client.test("Один элемент, total >= 2", function () {
+        client.assert(response.status === 200, "Статус " + response.status);
+        client.assert(response.body.data.length === 1, "Элементов: " + response.body.data.length);
+        const total = parseInt(response.headers.valueOf("X-Total-Count"));
+        client.assert(total >= 2, "X-Total-Count: " + total);
+    });
+%}
+
+### В23. Недопустимый статус в фильтре (число) — ожидаем 400
+GET {{host}}/api/v1/doctors?status=7
+Authorization: Bearer {{adminToken}}
+
+> {%
+    client.test("400", function () {
+        client.assert(response.status === 400, "Статус " + response.status);
+    });
+%}
+
+### В24. page=0 — ожидаем 400
+GET {{host}}/api/v1/doctors?page=0
+Authorization: Bearer {{adminToken}}
+
+> {%
+    client.test("400", function () {
+        client.assert(response.status === 400, "Статус " + response.status);
+    });
+%}
+
+### В25. pageSize=1000 — ожидаем 400
+GET {{host}}/api/v1/doctors?pageSize=1000
+Authorization: Bearer {{adminToken}}
+
+> {%
+    client.test("400", function () {
+        client.assert(response.status === 400, "Статус " + response.status);
+    });
+%}
+
+### ---------------------------------------------------------------------
+### Права доступа
+### ---------------------------------------------------------------------
+
+### В26. Без токена — ожидаем 401 (отвечает Gateway)
+GET {{host}}/api/v1/doctors
+
+> {%
+    client.test("401", function () {
+        client.assert(response.status === 401, "Статус " + response.status);
+    });
+%}
+
+### В27. Сотрудник регистратуры читает список — ожидаем 200
+GET {{host}}/api/v1/doctors
+Authorization: Bearer {{employeeToken}}
+
+> {%
+    client.test("200", function () {
+        client.assert(response.status === 200, "Статус " + response.status);
+    });
+%}
+
+### В28. Сотрудник регистратуры создаёт врача — ожидаем 403 FORBIDDEN
+POST {{host}}/api/v1/doctors
+Authorization: Bearer {{employeeToken}}
+Content-Type: application/json
+
+{
+  "lastName": "Автотест-Не-Должен-Создаться",
+  "firstName": "Иван",
+  "specialtyId": "{{docSpecialtyId}}"
+}
+
+> {%
+    client.test("403 FORBIDDEN", function () {
+        client.assert(response.status === 403, "Статус " + response.status);
+        client.assert(response.body.errors[0].code === "FORBIDDEN", "Другой код");
+    });
+%}
+
+### В29. Сотрудник регистратуры обновляет врача — ожидаем 403
+PUT {{host}}/api/v1/doctors/{{doctorId}}
+Authorization: Bearer {{employeeToken}}
+Content-Type: application/json
+
+{
+  "lastName": "Автотест-Иванов",
+  "firstName": "Иван",
+  "specialtyId": "{{docSpecialtyId}}"
+}
+
+> {%
+    client.test("403", function () {
+        client.assert(response.status === 403, "Статус " + response.status);
+    });
+%}
+
+### В30. Сотрудник регистратуры меняет статус — ожидаем 403
+PATCH {{host}}/api/v1/doctors/{{doctorId}}/status
+Authorization: Bearer {{employeeToken}}
+Content-Type: application/json
+
+{
+  "status": "Active"
+}
+
+> {%
+    client.test("403", function () {
+        client.assert(response.status === 403, "Статус " + response.status);
+    });
+%}
+
+### ---------------------------------------------------------------------
+### Возврат врача в работу и связь со специальностью
+### ---------------------------------------------------------------------
+
+### В31. Возвращаем врача в статус Active — ожидаем 200
+PATCH {{host}}/api/v1/doctors/{{doctorId}}/status
+Authorization: Bearer {{adminToken}}
+Content-Type: application/json
+
+{
+  "status": "Active"
+}
+
+> {%
+    client.test("200 и статус Active", function () {
+        client.assert(response.status === 200, "Статус " + response.status);
+        client.assert(String(response.body.data.status).toLowerCase() === "active", "status: " + response.body.data.status);
+    });
+%}
+
+### В32. Удаление специальности, к которой привязаны врачи — ожидаем 409 SPECIALTY_IN_USE
+DELETE {{host}}/api/v1/specialties/{{docSpecialtyId}}
+Authorization: Bearer {{adminToken}}
+
+> {%
+    client.test("409 SPECIALTY_IN_USE", function () {
+        client.assert(response.status === 409, "Статус " + response.status);
+        client.assert(response.body.errors[0].code === "SPECIALTY_IN_USE", "Другой код");
+    });
+%}
+
+### В33: Генерация расписания (Админ)
+POST http://localhost:8080/api/v1/schedule/generate
+Authorization: Bearer {{adminToken}}
+Content-Type: application/json
+
+{
+  "doctorId": "791d4502-f833-4f29-bc2e-fb0118488df5",
+  "dateFrom": "2026-12-20",
+  "dateTo": "2026-12-26",
+  "daysOfWeek": ["monday", "wednesday", "friday"],
+  "startTime": "09:00",
+  "endTime": "18:00",
+  "durationMinutes": 20
+}
+
+### В34: Повторная генерация того же периода (должна вернуть 0, без ошибок)
+POST http://localhost:8080/api/v1/schedule/generate
+Authorization: Bearer {{adminToken}}
+Content-Type: application/json
+
+{
+  "doctorId": "b158f8ad-f18b-4484-ad60-3c61afb5d963",
+  "dateFrom": "2026-12-20",
+  "dateTo": "2026-12-26",
+  "daysOfWeek": ["monday", "wednesday", "friday"],
+  "startTime": "09:00",
+  "endTime": "18:00",
+  "durationMinutes": 20
+}
+
+### В35: Попытка генерации сотрудником регистратуры (Должно быть 403)
+POST http://localhost:8080/api/v1/schedule/generate
+Authorization: Bearer {{employeeToken}}
+Content-Type: application/json
+
+{
+  "doctorId": "b158f8ad-f18b-4484-ad60-3c61afb5d963",
+  "dateFrom": "2026-12-20",
+  "dateTo": "2026-12-26",
+  "daysOfWeek": ["monday"],
+  "startTime": "09:00",
+  "endTime": "18:00",
+  "durationMinutes": 20
+}
+
+### В36: Ручное создание слота (Успех)
+# Ожидаемый результат: 201 Created
+POST http://localhost:8080/api/v1/schedule/slots
+Authorization: Bearer {{adminToken}}
+Content-Type: application/json
+
+{
+  "doctorId": "fe4ccd9e-c3bc-47d2-b38a-989ec5c5536a",
+  "startsAt": "2026-12-30T19:00:00",
+  "durationMinutes": 30
+}
+
+### В37: Ручное создание слота с пересечением (Должен быть 409 Conflict)
+# Этот слот начинается через 15 минут после предыдущего, но длится 30 минут, 
+# поэтому он пересекается с В36 (19:00-19:30 и 19:15-19:45).
+# Ожидаемый результат: 409 Conflict с кодом SLOT_OVERLAP
+POST http://localhost:8080/api/v1/schedule/slots
+Authorization: Bearer {{adminToken}}
+Content-Type: application/json
+
+{
+  "doctorId": "fe4ccd9e-c3bc-47d2-b38a-989ec5c5536a",
+  "startsAt": "2026-12-30T19:15:00",
+  "durationMinutes": 30
+}
+
+### В38: Ручное создание слота в прошлом (Должен быть 400 Bad Request)
+# Дата 2020 года явно в прошлом.
+# Ожидаемый результат: 400 Bad Request с кодом SLOT_IN_PAST
+POST http://localhost:8080/api/v1/schedule/slots
+Authorization: Bearer {{adminToken}}
+Content-Type: application/json
+
+{
+  "doctorId": "fe4ccd9e-c3bc-47d2-b38a-989ec5c5536a",
+  "startsAt": "2020-01-01T10:00:00",
+  "durationMinutes": 30
+}
+
+### В39: Получение свободных слотов врача на дату
+GET http://localhost:8080/api/v1/schedule/available?doctorId=fe4ccd9e-c3bc-47d2-b38a-989ec5c5536a&date=2026-12-30
+Authorization: Bearer {{adminToken}}
+
+### В40: Бронирование слота (Успех)
+# Подставь реальный ID свободного слота из БД или созданного ранее
+POST http://localhost:8080/api/v1/schedule/slots/fe4ccd9e-c3bc-47d2-b38a-989ec5c5536a/book
+Authorization: Bearer {{adminToken}}
+
+### В41: Повторное бронирование того же слота (Должен быть 409 Conflict)
+POST http://localhost:8080/api/v1/schedule/slots/fe4ccd9e-c3bc-47d2-b38a-989ec5c5536a/book
+Authorization: Bearer {{adminToken}}
+
+### В42: Освобождение слота (Компенсирующее действие, Успех)
+POST http://localhost:8080/api/v1/schedule/slots/fe4ccd9e-c3bc-47d2-b38a-989ec5c5536a/release
+Authorization: Bearer {{adminToken}}
+
+### В43: Попытка освободить уже свободный слот (Должен быть 200 OK, идемпотентность)
+POST http://localhost:8080/api/v1/schedule/slots/fe4ccd9e-c3bc-47d2-b38a-989ec5c5536a/release
+Authorization: Bearer {{adminToken}}
+
+
+### =====================================================================
+### РАСПИСАНИЕ (замена В33–В43)
+### Вставить после В32 (врач doctorId к этому моменту снова Active).
+### Все даты считаются скриптом, жёстко прописанных id нет, блок можно гонять повторно.
+### =====================================================================
+
+### В33. Генерация: ближайший понедельник + 6 дней, пн/ср/пт, 09:00-18:00 шаг 20 мин = 3 дня * 27 слотов
+< {%
+    const pad = n => String(n).padStart(2, "0");
+    const fmt = x => x.getFullYear() + "-" + pad(x.getMonth() + 1) + "-" + pad(x.getDate());
+    const d = new Date();
+    d.setDate(d.getDate() + 1);
+    while (d.getDay() !== 1) d.setDate(d.getDate() + 1);   // ближайший понедельник, не раньше завтра
+    const from = new Date(d);
+    const to = new Date(d); to.setDate(to.getDate() + 6);
+    client.global.set("dateFrom", fmt(from));
+    client.global.set("dateTo", fmt(to));
+    // вторник через k недель: на нём не бывает сгенерированных слотов, туда ставим ручной слот
+    const k = 1 + Math.floor(Math.random() * 12);
+    const tue = new Date(d); tue.setDate(tue.getDate() + 1 + 7 * k);
+    const hh = pad(8 + Math.floor(Math.random() * 13));
+    const mm = Math.random() < 0.5 ? "00" : "30";
+    client.global.set("slotDate", fmt(tue));
+    client.global.set("slotStartsAt", fmt(tue) + "T" + hh + ":" + mm + ":00");
+    client.global.set("slotOverlapStartsAt", fmt(tue) + "T" + hh + ":" + (mm === "00" ? "15" : "45") + ":00");
+%}
+POST {{host}}/api/v1/schedule/generate
+Authorization: Bearer {{adminToken}}
+Content-Type: application/json
+
+{
+  "doctorId": "{{doctorId}}",
+  "dateFrom": "{{dateFrom}}",
+  "dateTo": "{{dateTo}}",
+  "daysOfWeek": ["monday", "wednesday", "friday"],
+  "startTime": "09:00",
+  "endTime": "18:00",
+  "durationMinutes": 20
+}
+
+> {%
+    client.test("200, создано 81 слот (или 0 при повторном прогоне)", function () {
+        client.assert(response.status === 200, "Статус " + response.status);
+        const n = response.body.data;
+        client.assert(n === 81 || n === 0, "Создано: " + n);
+    });
+%}
+
+### В34. Повторная генерация того же периода тому же врачу — 200 и 0 слотов
+POST {{host}}/api/v1/schedule/generate
+Authorization: Bearer {{adminToken}}
+Content-Type: application/json
+
+{
+  "doctorId": "{{doctorId}}",
+  "dateFrom": "{{dateFrom}}",
+  "dateTo": "{{dateTo}}",
+  "daysOfWeek": ["monday", "wednesday", "friday"],
+  "startTime": "09:00",
+  "endTime": "18:00",
+  "durationMinutes": 20
+}
+
+> {%
+    client.test("200 и 0 новых слотов", function () {
+        client.assert(response.status === 200, "Статус " + response.status);
+        client.assert(response.body.data === 0, "Создано: " + response.body.data);
+    });
+%}
+
+### В35. Генерация сотрудником регистратуры — 403
+POST {{host}}/api/v1/schedule/generate
+Authorization: Bearer {{employeeToken}}
+Content-Type: application/json
+
+{
+  "doctorId": "{{doctorId}}",
+  "dateFrom": "{{dateFrom}}",
+  "dateTo": "{{dateTo}}",
+  "daysOfWeek": ["monday"],
+  "startTime": "09:00",
+  "endTime": "18:00",
+  "durationMinutes": 20
+}
+
+> {%
+    client.test("403", function () {
+        client.assert(response.status === 403, "Статус " + response.status);
+    });
+%}
+
+### В35а. Дата начала позже даты окончания — 400
+POST {{host}}/api/v1/schedule/generate
+Authorization: Bearer {{adminToken}}
+Content-Type: application/json
+
+{
+  "doctorId": "{{doctorId}}",
+  "dateFrom": "2030-02-10",
+  "dateTo": "2030-02-01",
+  "daysOfWeek": ["monday"],
+  "startTime": "09:00",
+  "endTime": "18:00",
+  "durationMinutes": 20
+}
+
+> {%
+    client.test("400", function () {
+        client.assert(response.status === 400, "Статус " + response.status);
+    });
+%}
+
+### В35б. Период длиннее 93 дней — 400
+POST {{host}}/api/v1/schedule/generate
+Authorization: Bearer {{adminToken}}
+Content-Type: application/json
+
+{
+  "doctorId": "{{doctorId}}",
+  "dateFrom": "2030-01-01",
+  "dateTo": "2030-12-31",
+  "daysOfWeek": ["monday"],
+  "startTime": "09:00",
+  "endTime": "18:00",
+  "durationMinutes": 20
+}
+
+> {%
+    client.test("400", function () {
+        client.assert(response.status === 400, "Статус " + response.status);
+    });
+%}
+
+### В35в. Несуществующий врач — 404 DOCTOR_NOT_FOUND
+POST {{host}}/api/v1/schedule/generate
+Authorization: Bearer {{adminToken}}
+Content-Type: application/json
+
+{
+  "doctorId": "00000000-0000-0000-0000-000000000001",
+  "dateFrom": "{{dateFrom}}",
+  "dateTo": "{{dateTo}}",
+  "daysOfWeek": ["monday"],
+  "startTime": "09:00",
+  "endTime": "18:00",
+  "durationMinutes": 20
+}
+
+> {%
+    client.test("404 DOCTOR_NOT_FOUND", function () {
+        client.assert(response.status === 404, "Статус " + response.status);
+        client.assert(response.body.errors[0].code === "DOCTOR_NOT_FOUND", "Другой код");
+    });
+%}
+
+### В36. Ручной слот на вторник (сохраняет slotId) — 201, статус available
+POST {{host}}/api/v1/schedule/slots
+Authorization: Bearer {{adminToken}}
+Content-Type: application/json
+
+{
+  "doctorId": "{{doctorId}}",
+  "startsAt": "{{slotStartsAt}}",
+  "durationMinutes": 30
+}
+
+> {%
+    client.test("201 и available", function () {
+        client.assert(response.status === 201, "Статус " + response.status);
+        client.assert(String(response.body.data.status).toLowerCase() === "available", "status: " + response.body.data.status);
+    });
+    client.global.set("slotId", response.body.data.id);
+%}
+
+### В37. Пересечение с В36 (начало на 15 минут позже, длится 30) — 409 SLOT_OVERLAP
+POST {{host}}/api/v1/schedule/slots
+Authorization: Bearer {{adminToken}}
+Content-Type: application/json
+
+{
+  "doctorId": "{{doctorId}}",
+  "startsAt": "{{slotOverlapStartsAt}}",
+  "durationMinutes": 30
+}
+
+> {%
+    client.test("409 SLOT_OVERLAP", function () {
+        client.assert(response.status === 409, "Статус " + response.status);
+        client.assert(response.body.errors[0].code === "SLOT_OVERLAP", "Другой код");
+    });
+%}
+
+### В38. Слот в прошлом — 400 SLOT_IN_PAST
+POST {{host}}/api/v1/schedule/slots
+Authorization: Bearer {{adminToken}}
+Content-Type: application/json
+
+{
+  "doctorId": "{{doctorId}}",
+  "startsAt": "2020-01-01T10:00:00",
+  "durationMinutes": 30
+}
+
+> {%
+    client.test("400 SLOT_IN_PAST", function () {
+        client.assert(response.status === 400, "Статус " + response.status);
+        client.assert(response.body.errors[0].code === "SLOT_IN_PAST", "Другой код");
+    });
+%}
+
+### В38а. Время с часовым поясом (Z) — 400 INVALID_REQUEST
+POST {{host}}/api/v1/schedule/slots
+Authorization: Bearer {{adminToken}}
+Content-Type: application/json
+
+{
+  "doctorId": "{{doctorId}}",
+  "startsAt": "2030-01-01T10:00:00Z",
+  "durationMinutes": 30
+}
+
+> {%
+    client.test("400 INVALID_REQUEST", function () {
+        client.assert(response.status === 400, "Статус " + response.status);
+        client.assert(response.body.errors[0].code === "INVALID_REQUEST", "Другой код");
+    });
+%}
+
+### В38б. Ручной слот сотрудником регистратуры — 403
+POST {{host}}/api/v1/schedule/slots
+Authorization: Bearer {{employeeToken}}
+Content-Type: application/json
+
+{
+  "doctorId": "{{doctorId}}",
+  "startsAt": "{{slotStartsAt}}",
+  "durationMinutes": 30
+}
+
+> {%
+    client.test("403", function () {
+        client.assert(response.status === 403, "Статус " + response.status);
+    });
+%}
+
+### В39. Свободные слоты на дату ручного слота — в списке есть slotId
+GET {{host}}/api/v1/schedule/available?doctorId={{doctorId}}&date={{slotDate}}
+Authorization: Bearer {{employeeToken}}
+
+> {%
+    client.test("200 и слот в списке", function () {
+        client.assert(response.status === 200, "Статус " + response.status);
+        client.assert(response.body.data.some(s => s.id === client.global.get("slotId")), "Слота нет в списке");
+    });
+%}
+
+### В39а. Свободные слоты несуществующего врача — 404 DOCTOR_NOT_FOUND
+GET {{host}}/api/v1/schedule/available?doctorId=00000000-0000-0000-0000-000000000001&date={{slotDate}}
+Authorization: Bearer {{adminToken}}
+
+> {%
+    client.test("404 DOCTOR_NOT_FOUND", function () {
+        client.assert(response.status === 404, "Статус " + response.status);
+        client.assert(response.body.errors[0].code === "DOCTOR_NOT_FOUND", "Другой код");
+    });
+%}
+
+### В40. Занять слот сотрудником регистратуры (роль AdministratorOrRegistry) — 200, booked
+POST {{host}}/api/v1/schedule/slots/{{slotId}}/book
+Authorization: Bearer {{employeeToken}}
+
+> {%
+    client.test("200 и booked", function () {
+        client.assert(response.status === 200, "Статус " + response.status);
+        client.assert(String(response.body.data.status).toLowerCase() === "booked", "status: " + response.body.data.status);
+    });
+%}
+
+### В41. Повторно занять тот же слот — 409 SLOT_NOT_AVAILABLE
+POST {{host}}/api/v1/schedule/slots/{{slotId}}/book
+Authorization: Bearer {{employeeToken}}
+
+> {%
+    client.test("409 SLOT_NOT_AVAILABLE", function () {
+        client.assert(response.status === 409, "Статус " + response.status);
+        client.assert(response.body.errors[0].code === "SLOT_NOT_AVAILABLE", "Другой код");
+    });
+%}
+
+### В41а. Занятого слота нет в списке свободных
+GET {{host}}/api/v1/schedule/available?doctorId={{doctorId}}&date={{slotDate}}
+Authorization: Bearer {{adminToken}}
+
+> {%
+    client.test("слота нет в списке", function () {
+        client.assert(response.status === 200, "Статус " + response.status);
+        client.assert(!response.body.data.some(s => s.id === client.global.get("slotId")), "Занятый слот в списке свободных");
+    });
+%}
+
+### В41б. Занять несуществующий слот — 404 SLOT_NOT_FOUND
+POST {{host}}/api/v1/schedule/slots/00000000-0000-0000-0000-000000000001/book
+Authorization: Bearer {{adminToken}}
+
+> {%
+    client.test("404 SLOT_NOT_FOUND", function () {
+        client.assert(response.status === 404, "Статус " + response.status);
+        client.assert(response.body.errors[0].code === "SLOT_NOT_FOUND", "Другой код");
+    });
+%}
+
+### В42. Освободить слот (компенсация) — 200, снова available
+POST {{host}}/api/v1/schedule/slots/{{slotId}}/release
+Authorization: Bearer {{employeeToken}}
+
+> {%
+    client.test("200 и available", function () {
+        client.assert(response.status === 200, "Статус " + response.status);
+        client.assert(String(response.body.data.status).toLowerCase() === "available", "status: " + response.body.data.status);
+    });
+%}
+
+### В43. Освободить уже свободный слот — 200 (идемпотентность)
+POST {{host}}/api/v1/schedule/slots/{{slotId}}/release
+Authorization: Bearer {{employeeToken}}
+
+> {%
+    client.test("200 и available", function () {
+        client.assert(response.status === 200, "Статус " + response.status);
+        client.assert(String(response.body.data.status).toLowerCase() === "available", "status: " + response.body.data.status);
+    });
+%}
+
+### В44. Освободить несуществующий слот — 404 SLOT_NOT_FOUND
+POST {{host}}/api/v1/schedule/slots/00000000-0000-0000-0000-000000000001/release
+Authorization: Bearer {{adminToken}}
+
+> {%
+    client.test("404 SLOT_NOT_FOUND", function () {
+        client.assert(response.status === 404, "Статус " + response.status);
+        client.assert(response.body.errors[0].code === "SLOT_NOT_FOUND", "Другой код");
+    });
+%}
+
+### ---------------------------------------------------------------------
+### Связь статуса врача и слотов
+### ---------------------------------------------------------------------
+
+### В45. Врач в отпуск — 200
+PATCH {{host}}/api/v1/doctors/{{doctorId}}/status
+Authorization: Bearer {{adminToken}}
+Content-Type: application/json
+
+{
+  "status": "OnVacation"
+}
+
+> {%
+    client.test("200", function () {
+        client.assert(response.status === 200, "Статус " + response.status);
+    });
+%}
+
+### В46. Слот врача в отпуске заблокирован: в свободных его нет
+GET {{host}}/api/v1/schedule/available?doctorId={{doctorId}}&date={{slotDate}}
+Authorization: Bearer {{adminToken}}
+
+> {%
+    client.test("слота нет в списке", function () {
+        client.assert(response.status === 200, "Статус " + response.status);
+        client.assert(!response.body.data.some(s => s.id === client.global.get("slotId")), "Слот не заблокирован");
+    });
+%}
+
+### В46а. Занять слот врача в отпуске — 409 SLOT_NOT_AVAILABLE
+POST {{host}}/api/v1/schedule/slots/{{slotId}}/book
+Authorization: Bearer {{adminToken}}
+
+> {%
+    client.test("409 SLOT_NOT_AVAILABLE", function () {
+        client.assert(response.status === 409, "Статус " + response.status);
+        client.assert(response.body.errors[0].code === "SLOT_NOT_AVAILABLE", "Другой код");
+    });
+%}
+
+### В47. Врач возвращается в Active — 200
+PATCH {{host}}/api/v1/doctors/{{doctorId}}/status
+Authorization: Bearer {{adminToken}}
+Content-Type: application/json
+
+{
+  "status": "Active"
+}
+
+> {%
+    client.test("200", function () {
+        client.assert(response.status === 200, "Статус " + response.status);
+    });
+%}
+
+### В48. Слот снова свободен
+GET {{host}}/api/v1/schedule/available?doctorId={{doctorId}}&date={{slotDate}}
+Authorization: Bearer {{adminToken}}
+
+> {%
+    client.test("слот в списке", function () {
+        client.assert(response.status === 200, "Статус " + response.status);
+        client.assert(response.body.data.some(s => s.id === client.global.get("slotId")), "Слот не разблокирован");
+    });
+%}
+### В49. Все слоты врача за день (любые статусы) — в списке есть slotId
+GET {{host}}/api/v1/schedule/slots?doctorId={{doctorId}}&date={{slotDate}}
+Authorization: Bearer {{adminToken}}
+
+> {%
+    client.test("200 и slotId в списке", function () {
+        client.assert(response.status === 200, "Статус " + response.status);
+        client.assert(response.body.data.some(s => s.id === client.global.get("slotId")), "Нет slotId");
+    });
+%}
+
+### В50. Слот по id — 200
+GET {{host}}/api/v1/schedule/slots/{{slotId}}
+Authorization: Bearer {{employeeToken}}
+
+> {%
+    client.test("200 и тот же слот", function () {
+        client.assert(response.status === 200, "Статус " + response.status);
+        client.assert(response.body.data.id === client.global.get("slotId"), "Другой id");
+    });
+%}
+
+### В50а. Слот по несуществующему id — 404 SLOT_NOT_FOUND
+GET {{host}}/api/v1/schedule/slots/00000000-0000-0000-0000-000000000001
+Authorization: Bearer {{adminToken}}
+
+> {%
+    client.test("404 SLOT_NOT_FOUND", function () {
+        client.assert(response.status === 404, "Статус " + response.status);
+        client.assert(response.body.errors[0].code === "SLOT_NOT_FOUND", "Другой код: " + response.body.errors[0].code);
+    });
+%}
+
+### В51. Изменить слот: 21:00, 20 минут — 200
+PUT {{host}}/api/v1/schedule/slots/{{slotId}}
+Authorization: Bearer {{adminToken}}
+Content-Type: application/json
+
+{
+  "startsAt": "{{slotDate}}T21:00:00",
+  "durationMinutes": 20
+}
+
+> {%
+    client.test("200, новое время и длительность", function () {
+        client.assert(response.status === 200, "Статус " + response.status);
+        const d = response.body.data;
+        client.assert(d.startsAt.startsWith(client.global.get("slotDate") + "T21:00:00"), "startsAt: " + d.startsAt);
+        client.assert(d.durationMinutes === 20, "duration: " + d.durationMinutes);
+    });
+%}
+
+### В52. Создать второй слот 22:00, 30 минут (сохраняет slot2Id) — 201
+POST {{host}}/api/v1/schedule/slots
+Authorization: Bearer {{adminToken}}
+Content-Type: application/json
+
+{
+  "doctorId": "{{doctorId}}",
+  "startsAt": "{{slotDate}}T22:00:00",
+  "durationMinutes": 30
+}
+
+> {%
+    client.test("201", function () {
+        client.assert(response.status === 201, "Статус " + response.status);
+    });
+    client.global.set("slot2Id", response.body.data.id);
+%}
+
+### В53. Изменить второй слот так, что он пересекает первый (21:10) — 409 SLOT_OVERLAP
+PUT {{host}}/api/v1/schedule/slots/{{slot2Id}}
+Authorization: Bearer {{adminToken}}
+Content-Type: application/json
+
+{
+  "startsAt": "{{slotDate}}T21:10:00",
+  "durationMinutes": 30
+}
+
+> {%
+    client.test("409 SLOT_OVERLAP", function () {
+        client.assert(response.status === 409, "Статус " + response.status);
+        client.assert(response.body.errors[0].code === "SLOT_OVERLAP", "Другой код: " + response.body.errors[0].code);
+    });
+%}
+
+### В54. Изменить слот на время в прошлом — 400 SLOT_IN_PAST
+PUT {{host}}/api/v1/schedule/slots/{{slot2Id}}
+Authorization: Bearer {{adminToken}}
+Content-Type: application/json
+
+{
+  "startsAt": "2020-01-01T10:00:00",
+  "durationMinutes": 30
+}
+
+> {%
+    client.test("400 SLOT_IN_PAST", function () {
+        client.assert(response.status === 400, "Статус " + response.status);
+        client.assert(response.body.errors[0].code === "SLOT_IN_PAST", "Другой код: " + response.body.errors[0].code);
+    });
+%}
+
+### В55. Время с часовым поясом (Z) — 400 INVALID_REQUEST
+PUT {{host}}/api/v1/schedule/slots/{{slot2Id}}
+Authorization: Bearer {{adminToken}}
+Content-Type: application/json
+
+{
+  "startsAt": "2030-01-01T10:00:00Z",
+  "durationMinutes": 30
+}
+
+> {%
+    client.test("400 INVALID_REQUEST", function () {
+        client.assert(response.status === 400, "Статус " + response.status);
+        client.assert(response.body.errors[0].code === "INVALID_REQUEST", "Другой код: " + response.body.errors[0].code);
+    });
+%}
+
+### В55а. Пустое тело — 400 (поля обязательны)
+PUT {{host}}/api/v1/schedule/slots/{{slot2Id}}
+Authorization: Bearer {{adminToken}}
+Content-Type: application/json
+
+{
+}
+
+> {%
+    client.test("400", function () {
+        client.assert(response.status === 400, "Статус " + response.status);
+    });
+%}
+
+### В56. Изменение слота сотрудником регистратуры — 403
+PUT {{host}}/api/v1/schedule/slots/{{slot2Id}}
+Authorization: Bearer {{employeeToken}}
+Content-Type: application/json
+
+{
+  "startsAt": "{{slotDate}}T22:00:00",
+  "durationMinutes": 30
+}
+
+> {%
+    client.test("403", function () {
+        client.assert(response.status === 403, "Статус " + response.status);
+    });
+%}
+
+### В57. Изменение несуществующего слота — 404 SLOT_NOT_FOUND
+PUT {{host}}/api/v1/schedule/slots/00000000-0000-0000-0000-000000000001
+Authorization: Bearer {{adminToken}}
+Content-Type: application/json
+
+{
+  "startsAt": "2030-01-01T10:00:00",
+  "durationMinutes": 30
+}
+
+> {%
+    client.test("404 SLOT_NOT_FOUND", function () {
+        client.assert(response.status === 404, "Статус " + response.status);
+        client.assert(response.body.errors[0].code === "SLOT_NOT_FOUND", "Другой код: " + response.body.errors[0].code);
+    });
+%}
+
+### В58. Заблокировать свободный слот — 200, blocked
+POST {{host}}/api/v1/schedule/slots/{{slot2Id}}/block
+Authorization: Bearer {{adminToken}}
+
+> {%
+    client.test("200 и blocked", function () {
+        client.assert(response.status === 200, "Статус " + response.status);
+        client.assert(String(response.body.data.status).toLowerCase() === "blocked", "status: " + response.body.data.status);
+    });
+%}
+
+### В59. Повторная блокировка — 200 (идемпотентно)
+POST {{host}}/api/v1/schedule/slots/{{slot2Id}}/block
+Authorization: Bearer {{adminToken}}
+
+> {%
+    client.test("200 и blocked", function () {
+        client.assert(response.status === 200, "Статус " + response.status);
+        client.assert(String(response.body.data.status).toLowerCase() === "blocked", "status: " + response.body.data.status);
+    });
+%}
+
+### В60. Заблокированного слота нет в списке свободных
+GET {{host}}/api/v1/schedule/available?doctorId={{doctorId}}&date={{slotDate}}
+Authorization: Bearer {{adminToken}}
+
+> {%
+    client.test("слота нет в списке", function () {
+        client.assert(response.status === 200, "Статус " + response.status);
+        client.assert(!response.body.data.some(s => s.id === client.global.get("slot2Id")), "Заблокированный слот в списке свободных");
+    });
+%}
+
+### В61. Разблокировка сотрудником регистратуры — 403
+POST {{host}}/api/v1/schedule/slots/{{slot2Id}}/unblock
+Authorization: Bearer {{employeeToken}}
+
+> {%
+    client.test("403", function () {
+        client.assert(response.status === 403, "Статус " + response.status);
+    });
+%}
+
+### В62. Разблокировать слот — 200, available
+POST {{host}}/api/v1/schedule/slots/{{slot2Id}}/unblock
+Authorization: Bearer {{adminToken}}
+
+> {%
+    client.test("200 и available", function () {
+        client.assert(response.status === 200, "Статус " + response.status);
+        client.assert(String(response.body.data.status).toLowerCase() === "available", "status: " + response.body.data.status);
+    });
+%}
+
+### В63. Повторная разблокировка — 200 (идемпотентно)
+POST {{host}}/api/v1/schedule/slots/{{slot2Id}}/unblock
+Authorization: Bearer {{adminToken}}
+
+> {%
+    client.test("200 и available", function () {
+        client.assert(response.status === 200, "Статус " + response.status);
+        client.assert(String(response.body.data.status).toLowerCase() === "available", "status: " + response.body.data.status);
+    });
+%}
+
+### В64. Занять второй слот (подготовка к проверке запретов) — 200, booked
+POST {{host}}/api/v1/schedule/slots/{{slot2Id}}/book
+Authorization: Bearer {{employeeToken}}
+
+> {%
+    client.test("200 и booked", function () {
+        client.assert(response.status === 200, "Статус " + response.status);
+        client.assert(String(response.body.data.status).toLowerCase() === "booked", "status: " + response.body.data.status);
+    });
+%}
+
+### В65. Изменить занятый слот — 409 SLOT_NOT_AVAILABLE
+PUT {{host}}/api/v1/schedule/slots/{{slot2Id}}
+Authorization: Bearer {{adminToken}}
+Content-Type: application/json
+
+{
+  "startsAt": "{{slotDate}}T22:00:00",
+  "durationMinutes": 30
+}
+
+> {%
+    client.test("409 SLOT_NOT_AVAILABLE", function () {
+        client.assert(response.status === 409, "Статус " + response.status);
+        client.assert(response.body.errors[0].code === "SLOT_NOT_AVAILABLE", "Другой код: " + response.body.errors[0].code);
+    });
+%}
+
+### В66. Заблокировать занятый слот — 409 SLOT_NOT_AVAILABLE
+POST {{host}}/api/v1/schedule/slots/{{slot2Id}}/block
+Authorization: Bearer {{adminToken}}
+
+> {%
+    client.test("409 SLOT_NOT_AVAILABLE", function () {
+        client.assert(response.status === 409, "Статус " + response.status);
+        client.assert(response.body.errors[0].code === "SLOT_NOT_AVAILABLE", "Другой код: " + response.body.errors[0].code);
+    });
+%}
+
+### В67. Удалить занятый слот — 409 SLOT_NOT_AVAILABLE
+DELETE {{host}}/api/v1/schedule/slots/{{slot2Id}}
+Authorization: Bearer {{adminToken}}
+
+> {%
+    client.test("409 SLOT_NOT_AVAILABLE", function () {
+        client.assert(response.status === 409, "Статус " + response.status);
+        client.assert(response.body.errors[0].code === "SLOT_NOT_AVAILABLE", "Другой код: " + response.body.errors[0].code);
+    });
+%}
+
+### В68. Освободить второй слот — 200, available
+POST {{host}}/api/v1/schedule/slots/{{slot2Id}}/release
+Authorization: Bearer {{employeeToken}}
+
+> {%
+    client.test("200 и available", function () {
+        client.assert(response.status === 200, "Статус " + response.status);
+        client.assert(String(response.body.data.status).toLowerCase() === "available", "status: " + response.body.data.status);
+    });
+%}
+
+### В69. Удаление слота сотрудником регистратуры — 403
+DELETE {{host}}/api/v1/schedule/slots/{{slot2Id}}
+Authorization: Bearer {{employeeToken}}
+
+> {%
+    client.test("403", function () {
+        client.assert(response.status === 403, "Статус " + response.status);
+    });
+%}
+
+### В70. Удалить свободный слот администратором — 204
+DELETE {{host}}/api/v1/schedule/slots/{{slot2Id}}
+Authorization: Bearer {{adminToken}}
+
+> {%
+    client.test("204", function () {
+        client.assert(response.status === 204, "Статус " + response.status);
+    });
+%}
+
+### В71. Удалённый слот — 404 SLOT_NOT_FOUND
+GET {{host}}/api/v1/schedule/slots/{{slot2Id}}
+Authorization: Bearer {{adminToken}}
+
+> {%
+    client.test("404 SLOT_NOT_FOUND", function () {
+        client.assert(response.status === 404, "Статус " + response.status);
+        client.assert(response.body.errors[0].code === "SLOT_NOT_FOUND", "Другой код: " + response.body.errors[0].code);
+    });
+%}
+
+### В71а. Повторное удаление — 404 SLOT_NOT_FOUND
+DELETE {{host}}/api/v1/schedule/slots/{{slot2Id}}
+Authorization: Bearer {{adminToken}}
+
+> {%
+    client.test("404 SLOT_NOT_FOUND", function () {
+        client.assert(response.status === 404, "Статус " + response.status);
+        client.assert(response.body.errors[0].code === "SLOT_NOT_FOUND", "Другой код: " + response.body.errors[0].code);
+    });
+%}
+
+### ---------------------------------------------------------------------
+### Разблокировка слота у врача в отпуске
+### ---------------------------------------------------------------------
+
+### В72. Заблокировать первый слот вручную — 200, blocked
+POST {{host}}/api/v1/schedule/slots/{{slotId}}/block
+Authorization: Bearer {{adminToken}}
+
+> {%
+    client.test("200 и blocked", function () {
+        client.assert(response.status === 200, "Статус " + response.status);
+        client.assert(String(response.body.data.status).toLowerCase() === "blocked", "status: " + response.body.data.status);
+    });
+%}
+
+### В73. Врач в отпуск — 200
+PATCH {{host}}/api/v1/doctors/{{doctorId}}/status
+Authorization: Bearer {{adminToken}}
+Content-Type: application/json
+
+{
+  "status": "OnVacation"
+}
+
+> {%
+    client.test("200", function () {
+        client.assert(response.status === 200, "Статус " + response.status);
+    });
+%}
+
+### В74. Разблокировать слот у врача в отпуске — 409 SLOT_NOT_AVAILABLE
+POST {{host}}/api/v1/schedule/slots/{{slotId}}/unblock
+Authorization: Bearer {{adminToken}}
+
+> {%
+    client.test("409 SLOT_NOT_AVAILABLE", function () {
+        client.assert(response.status === 409, "Статус " + response.status);
+        client.assert(response.body.errors[0].code === "SLOT_NOT_AVAILABLE", "Другой код: " + response.body.errors[0].code);
+    });
+%}
+
+### В75. Врач возвращается в Active — 200
+PATCH {{host}}/api/v1/doctors/{{doctorId}}/status
+Authorization: Bearer {{adminToken}}
+Content-Type: application/json
+
+{
+  "status": "Active"
+}
+
+> {%
+    client.test("200", function () {
+        client.assert(response.status === 200, "Статус " + response.status);
+    });
+%}
+
+### В76. Слот снова available (ручная блокировка не отличается от блокировки отпуском: так задумано)
+GET {{host}}/api/v1/schedule/slots/{{slotId}}
+Authorization: Bearer {{adminToken}}
+
+> {%
+    client.test("200 и available", function () {
+        client.assert(response.status === 200, "Статус " + response.status);
+        client.assert(String(response.body.data.status).toLowerCase() === "available", "status: " + response.body.data.status);
+    });
+%}
+
+### =====================================================================
+### ЗАКРЫТИЕ ПРОШЕДШИХ СЛОТОВ (шаг 11)
+### Слот в прошлом через API создать нельзя, поэтому «состариваем» его в БД.
+### =====================================================================
+
+### В77. Создать слот для закрытия (сохраняет slot3Id и печатает SQL-команду)
+# После этого запроса скопируйте из вывода (Run / Services) SQL-команду и выполните её в терминале.
+# Только после этого запускайте В78 и дальше.
+POST {{host}}/api/v1/schedule/slots
+Authorization: Bearer {{adminToken}}
+Content-Type: application/json
+
+{
+  "doctorId": "{{doctorId}}",
+  "startsAt": "{{slotDate}}T23:00:00",
+  "durationMinutes": 10
+}
+
+> {%
+    client.test("201", function () {
+        client.assert(response.status === 201, "Статус " + response.status);
+    });
+    client.global.set("slot3Id", response.body.data.id);
+    client.log("ВЫПОЛНИТЕ В ТЕРМИНАЛЕ:\ndocker exec -it registry-postgres psql -U doctor_user -d doctor_db -c \"UPDATE time_slot SET starts_at = now() - interval '1 day' WHERE id = '" + response.body.data.id + "';\"");
+%}
+
+### В78. Закрытие прошедших слотов сотрудником регистратуры — 403
+POST {{host}}/api/v1/schedule/close-past
+Authorization: Bearer {{employeeToken}}
+
+> {%
+    client.test("403", function () {
+        client.assert(response.status === 403, "Статус " + response.status);
+    });
+%}
+
+### В79. Закрытие прошедших слотов администратором — 200, закрыт минимум один (после SQL из В77)
+POST {{host}}/api/v1/schedule/close-past
+Authorization: Bearer {{adminToken}}
+
+> {%
+    client.test("200 и >= 1 слот закрыт", function () {
+        client.assert(response.status === 200, "Статус " + response.status);
+        client.assert(response.body.data >= 1, "Закрыто: " + response.body.data + " (выполнен ли SQL из В77, либо слот закрыла фоновая задача раньше?)");
+    });
+%}
+
+### В80. Слот стал closed
+GET {{host}}/api/v1/schedule/slots/{{slot3Id}}
+Authorization: Bearer {{adminToken}}
+
+> {%
+    client.test("200 и closed", function () {
+        client.assert(response.status === 200, "Статус " + response.status);
+        client.assert(String(response.body.data.status).toLowerCase() === "closed", "status: " + response.body.data.status);
+    });
+%}
+
+### В81. Повторное закрытие — 200 и 0 (нечего закрывать)
+POST {{host}}/api/v1/schedule/close-past
+Authorization: Bearer {{adminToken}}
+
+> {%
+    client.test("200 и 0", function () {
+        client.assert(response.status === 200, "Статус " + response.status);
+        client.assert(response.body.data === 0, "Закрыто: " + response.body.data);
+    });
+%}
+
+### В82. Изменить закрытый слот — 409 SLOT_NOT_AVAILABLE
+PUT {{host}}/api/v1/schedule/slots/{{slot3Id}}
+Authorization: Bearer {{adminToken}}
+Content-Type: application/json
+
+{
+  "startsAt": "{{slotDate}}T23:20:00",
+  "durationMinutes": 10
+}
+
+> {%
+    client.test("409 SLOT_NOT_AVAILABLE", function () {
+        client.assert(response.status === 409, "Статус " + response.status);
+        client.assert(response.body.errors[0].code === "SLOT_NOT_AVAILABLE", "Другой код: " + response.body.errors[0].code);
+    });
+%}
+
+### В83. Занять закрытый слот — 409 SLOT_IN_PAST
+POST {{host}}/api/v1/schedule/slots/{{slot3Id}}/book
+Authorization: Bearer {{adminToken}}
+
+> {%
+    client.test("409 SLOT_IN_PAST", function () {
+        client.assert(response.status === 409, "Статус " + response.status);
+        client.assert(response.body.errors[0].code === "SLOT_IN_PAST", "Другой код: " + response.body.errors[0].code);
+    });
+%}
+
+### В84. Удалить закрытый слот — 409 SLOT_NOT_AVAILABLE
+DELETE {{host}}/api/v1/schedule/slots/{{slot3Id}}
+Authorization: Bearer {{adminToken}}
+
+> {%
+    client.test("409 SLOT_NOT_AVAILABLE", function () {
+        client.assert(response.status === 409, "Статус " + response.status);
+        client.assert(response.body.errors[0].code === "SLOT_NOT_AVAILABLE", "Другой код: " + response.body.errors[0].code);
+    });
+%}
+
+### В85. Разблокировать закрытый слот — 409 SLOT_NOT_AVAILABLE
+POST {{host}}/api/v1/schedule/slots/{{slot3Id}}/unblock
+Authorization: Bearer {{adminToken}}
+
+> {%
+    client.test("409 SLOT_NOT_AVAILABLE", function () {
+        client.assert(response.status === 409, "Статус " + response.status);
+        client.assert(response.body.errors[0].code === "SLOT_NOT_AVAILABLE", "Другой код: " + response.body.errors[0].code);
+    });
+%}
+
+
+
+
+### =====================================================================
+### СПЕЦИАЛЬНОСТИ
+### =====================================================================
+
+### 4. Список специальностей — ожидаем 200 (массив по алфавиту)
+GET {{host}}/api/v1/specialties
+Authorization: Bearer {{adminToken}}
+
+> {%
+    client.test("200 и success = true", function () {
+        client.assert(response.status === 200, "Статус " + response.status);
+        client.assert(response.body.success === true, "success не true");
+    });
+%}
+
+### 5. Создание специальности — ожидаем 201 + заголовок Location
+POST {{host}}/api/v1/specialties
+Authorization: Bearer {{adminToken}}
+Content-Type: application/json
+
+{
+  "name": "Автотест-Кардиолог"
+}
+
+> {%
+    client.test("201 Created", function () {
+        client.assert(response.status === 201, "Статус " + response.status);
+    });
+    client.test("Есть Location", function () {
+        client.assert(!!response.headers.valueOf("Location"), "Нет заголовка Location");
+    });
+    client.global.set("specialtyId", response.body.data.id);
+%}
+
+### 6. Получение по id — ожидаем 200
+GET {{host}}/api/v1/specialties/{{specialtyId}}
+Authorization: Bearer {{adminToken}}
+
+> {%
+    client.test("200 и то же название", function () {
+        client.assert(response.status === 200, "Статус " + response.status);
+        client.assert(response.body.data.name === "Автотест-Кардиолог", "Название не совпало");
+    });
+%}
+
+### 7. Получение несуществующей — ожидаем 404 SPECIALTY_NOT_FOUND
+GET {{host}}/api/v1/specialties/00000000-0000-0000-0000-000000000001
+Authorization: Bearer {{adminToken}}
+
+> {%
+    client.test("404 и код ошибки", function () {
+        client.assert(response.status === 404, "Статус " + response.status);
+        client.assert(response.body.errors[0].code === "SPECIALTY_NOT_FOUND", "Другой код");
+    });
+%}
+
+### 8. Дубликат другим регистром — ожидаем 409 SPECIALTY_ALREADY_EXISTS
+POST {{host}}/api/v1/specialties
+Authorization: Bearer {{adminToken}}
+Content-Type: application/json
+
+{
+  "name": "автотест-кардиолог"
+}
+
+> {%
+    client.test("409 и поле name", function () {
+        client.assert(response.status === 409, "Статус " + response.status);
+        client.assert(response.body.errors[0].code === "SPECIALTY_ALREADY_EXISTS", "Другой код");
+        client.assert(response.body.errors[0].field === "name", "Поле не name");
+    });
+%}
+
+### 9. Дубликат с лишними пробелами — тоже 409
+POST {{host}}/api/v1/specialties
+Authorization: Bearer {{adminToken}}
+Content-Type: application/json
+
+{
+  "name": "   Автотест-Кардиолог   "
+}
+
+> {%
+    client.test("409", function () {
+        client.assert(response.status === 409, "Статус " + response.status);
+    });
+%}
+
+### 10. Пустое название — ожидаем 400 INVALID_REQUEST
+POST {{host}}/api/v1/specialties
+Authorization: Bearer {{adminToken}}
+Content-Type: application/json
+
+{
+  "name": "   "
+}
+
+> {%
+    client.test("400 INVALID_REQUEST", function () {
+        client.assert(response.status === 400, "Статус " + response.status);
+        client.assert(response.body.errors[0].code === "INVALID_REQUEST", "Другой код");
+    });
+%}
+
+### 11. Слишком длинное название (> 100 символов) — ожидаем 400
+POST {{host}}/api/v1/specialties
+Authorization: Bearer {{adminToken}}
+Content-Type: application/json
+
+{
+  "name": "ДлинноеНазваниеДлинноеНазваниеДлинноеНазваниеДлинноеНазваниеДлинноеНазваниеДлинноеНазваниеДлинноеНазвание"
+}
+
+> {%
+    client.test("400", function () {
+        client.assert(response.status === 400, "Статус " + response.status);
+    });
+%}
+
+### 12. Переименование — ожидаем 200
+PUT {{host}}/api/v1/specialties/{{specialtyId}}
+Authorization: Bearer {{adminToken}}
+Content-Type: application/json
+
+{
+  "name": "Автотест-Невролог"
+}
+
+> {%
+    client.test("200 и новое название", function () {
+        client.assert(response.status === 200, "Статус " + response.status);
+        client.assert(response.body.data.name === "Автотест-Невролог", "Название не изменилось");
+    });
+%}
+
+### 13. Переименование на своё же название другим регистром — ожидаем 200
+PUT {{host}}/api/v1/specialties/{{specialtyId}}
+Authorization: Bearer {{adminToken}}
+Content-Type: application/json
+
+{
+  "name": "автотест-невролог"
+}
+
+> {%
+    client.test("200 (своя запись не считается дублем)", function () {
+        client.assert(response.status === 200, "Статус " + response.status);
+    });
+%}
+
+### 14. Переименование несуществующей — ожидаем 404
+PUT {{host}}/api/v1/specialties/00000000-0000-0000-0000-000000000001
+Authorization: Bearer {{adminToken}}
+Content-Type: application/json
+
+{
+  "name": "Что-то"
+}
+
+> {%
+    client.test("404", function () {
+        client.assert(response.status === 404, "Статус " + response.status);
+    });
+%}
+
+### =====================================================================
+### ПРАВА ДОСТУПА
+### =====================================================================
+
+### 15. Без токена — ожидаем 401 UNAUTHORIZED (отвечает Gateway)
+GET {{host}}/api/v1/specialties
+
+> {%
+    client.test("401", function () {
+        client.assert(response.status === 401, "Статус " + response.status);
+    });
+%}
+
+### 16. Сотрудник регистратуры читает список — ожидаем 200
+GET {{host}}/api/v1/specialties
+Authorization: Bearer {{employeeToken}}
+
+> {%
+    client.test("200 (чтение доступно любой роли)", function () {
+        client.assert(response.status === 200, "Статус " + response.status);
+    });
+%}
+
+### 17. Сотрудник регистратуры создаёт специальность — ожидаем 403 FORBIDDEN
+POST {{host}}/api/v1/specialties
+Authorization: Bearer {{employeeToken}}
+Content-Type: application/json
+
+{
+  "name": "Не должно создаться"
+}
+
+> {%
+    client.test("403", function () {
+        client.assert(response.status === 403, "Статус " + response.status);
+        client.assert(response.body.errors[0].code === "FORBIDDEN", "Другой код");
+    });
+%}
+
+### 18. Сотрудник регистратуры удаляет — ожидаем 403
+DELETE {{host}}/api/v1/specialties/{{specialtyId}}
+Authorization: Bearer {{employeeToken}}
+
+> {%
+    client.test("403", function () {
+        client.assert(response.status === 403, "Статус " + response.status);
+    });
+%}
+
+### =====================================================================
+### УДАЛЕНИЕ (чистим за собой)
+### =====================================================================
+
+### 19. Удаление администратором — ожидаем 204
+DELETE {{host}}/api/v1/specialties/{{specialtyId}}
+Authorization: Bearer {{adminToken}}
+
+> {%
+    client.test("204 No Content", function () {
+        client.assert(response.status === 204, "Статус " + response.status);
+    });
+%}
+
+### 20. Повторное удаление — ожидаем 404
+DELETE {{host}}/api/v1/specialties/{{specialtyId}}
+Authorization: Bearer {{adminToken}}
+
+> {%
+    client.test("404", function () {
+        client.assert(response.status === 404, "Статус " + response.status);
+    });
+%}
